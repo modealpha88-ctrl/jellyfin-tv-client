@@ -16,7 +16,6 @@ jobs:
       - name: Locate Android SDK
         run: |
           echo "ANDROID_HOME=$ANDROID_HOME"
-          find "$ANDROID_HOME" -name sdkmanager -type f -o -name sdkmanager -type l | head
           SDKMANAGER="$(find "$ANDROID_HOME" -path '*/cmdline-tools/*/bin/sdkmanager' -type f | head -1)"
           test -n "$SDKMANAGER"
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
@@ -35,13 +34,19 @@ jobs:
           test -n "$KEYSTORE_B64"
           printf '%s' "$KEYSTORE_B64" | base64 --decode > release.keystore
           test -s release.keystore
-      - name: Build release
+      - name: Build release with dependency retries
         env:
           ANDROID_KEYSTORE_PATH: release.keystore
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle --no-daemon --stacktrace assembleRelease
+        run: |
+          for attempt in 1 2 3 4; do
+            gradle --no-daemon --stacktrace assembleRelease && exit 0
+            echo "Gradle attempt $attempt failed. Retrying after Maven throttling delay..."
+            sleep 30
+          done
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: jellyfin-tv-client
