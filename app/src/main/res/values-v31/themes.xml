@@ -1,0 +1,10 @@
+<resources>
+    <!-- Android 12+: the opening splash uses PHOENIXA's dark colour and the round phoenix icon (no white plate) -->
+    <style name="Theme.Nova" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/nova_bg</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowSplashScreenBackground">@color/nova_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_phoenixa</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/nova_bg</item>
+    </style>
+</resources>
