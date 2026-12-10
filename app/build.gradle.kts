@@ -24,8 +24,8 @@ android {
     applicationId = "com.modealpha88.jellyfintv"
         minSdk = 24
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.0.6"
+        versionCode = 10
+        versionName = "1.0.7"
         // One app for TV and phone: "leanback" (TV) is not required, so phones and tablets can install it too.
         manifestPlaceholders["leanbackRequired"] = "false"
     }

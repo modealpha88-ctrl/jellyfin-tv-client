@@ -34,6 +34,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.phoenicx.nova.NovaApp
@@ -49,6 +51,15 @@ class WebPlaybackActivity : ComponentActivity() {
     private var embedMode = false
     private var embedLoaded = false
     private var startTicks = 0L
+    private var latestTicks = 0L
+    private var progressReporter: EmbedProgressReporter? = null
+    private var resumeGate = EmbedResumeGate(0)
+    private var progressGeneration = 0
+    private var lastProgressSentAt = 0L
+    private var lastReportedPaused = false
+    private var bridgeAvailable = false
+    private var resumeConfirmed = false
+    private var closing = false
     private var nativeFallback: Intent? = null
     private var browser: WebView? = null
     private var fullscreenView: View? = null
@@ -65,7 +76,8 @@ class WebPlaybackActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         embedMode = intent.getBooleanExtra(EXTRA_EMBED, false)
-        startTicks = intent.getLongExtra(EXTRA_START_TICKS, 0L)
+        startTicks = intent.getLongExtra(EXTRA_START_TICKS, 0L).coerceAtLeast(0L)
+        latestTicks = startTicks
         nativeFallback = IntentCompat.getParcelableExtra(intent, EXTRA_NATIVE_FALLBACK, Intent::class.java)
             ?.takeIf { it.component == ComponentName(this, PlayerActivity::class.java) }
         val app = NovaApp.instance
@@ -105,6 +117,35 @@ class WebPlaybackActivity : ComponentActivity() {
             return
         }
         browser = embeddedBrowser
+        if (embedMode) {
+            bridgeAvailable = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+            if (bridgeAvailable) {
+                WebViewCompat.addWebMessageListener(
+                    embeddedBrowser, "NovaPlaybackProgress", setOf(EMBED_BRIDGE_ORIGIN),
+                ) { _, message, origin, mainFrame, _ ->
+                    if (!mainFrame || origin.toString().trimEnd('/') != EMBED_BRIDGE_ORIGIN ||
+                        closing || NovaApp.instance.prefs.activeKey != profile) return@addWebMessageListener
+                    val envelope = runCatching { JSONObject(message.data ?: "") }.getOrNull()
+                        ?: return@addWebMessageListener
+                    if (envelope.optInt("generation", -1) != progressGeneration) return@addWebMessageListener
+                    val progress = EmbedProgress.parse(envelope.optJSONObject("event")?.toString() ?: "")
+                        ?: return@addWebMessageListener
+                    if (!resumeGate.accept(progress)) return@addWebMessageListener
+                    resumeConfirmed = true
+                    latestTicks = progress.ticks
+                    val reporter = progressReporter ?: EmbedProgressReporter(itemId, profile).also {
+                        progressReporter = it
+                    }
+                    val now = SystemClock.elapsedRealtime()
+                    if (lastProgressSentAt == 0L || now - lastProgressSentAt >= 10_000L ||
+                        progress.paused != lastReportedPaused || (progress.immediate && now - lastProgressSentAt >= 1_000L)) {
+                        reporter.progress(latestTicks, progress.paused)
+                        lastReportedPaused = progress.paused
+                        lastProgressSentAt = now
+                    }
+                }
+            }
+        }
 
         root = FrameLayout(this)
         val layout = LinearLayout(this).apply {
@@ -114,7 +155,7 @@ class WebPlaybackActivity : ComponentActivity() {
         openEpisode = Button(this).apply { text = if (embedMode) "MegaPlay sources" else "Open episode" }
         close = Button(this).apply {
             text = if (embedMode) "Close player" else "Close Jellyfin Web"
-            setOnClickListener { finish() }
+            setOnClickListener { closePlayer() }
         }
         toolbar = LinearLayout(this).apply {
             if (embedMode) setBackgroundColor(0xE6121212.toInt())
@@ -155,7 +196,7 @@ class WebPlaybackActivity : ComponentActivity() {
                 view.destroy()
                 browser = null
                 message("The web player closed. Try opening it again.")
-                finish()
+                closePlayer()
                 return true
             }
         }
@@ -184,7 +225,7 @@ class WebPlaybackActivity : ComponentActivity() {
         }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (fullscreenView != null) exitFullscreen(layout) else finish()
+                if (fullscreenView != null) exitFullscreen(layout) else closePlayer()
             }
         })
         if (embedMode) {
@@ -235,28 +276,89 @@ class WebPlaybackActivity : ComponentActivity() {
     }
 
     private fun loadEmbed(source: MegaPlayEmbedSource) {
-        val url = TextUtils.htmlEncode(source.urlAt(startTicks).toString())
+        if (closing) return
+        val requestedTicks = latestTicks
+        resumeGate = EmbedResumeGate(requestedTicks)
+        resumeConfirmed = false
+        lastProgressSentAt = 0L
+        val generation = ++progressGeneration
+        val url = TextUtils.htmlEncode(source.urlAt(requestedTicks).toString())
+        val expectedOrigin = JSONObject.quote(
+            source.url.newBuilder().encodedPath("/").query(null).fragment(null).build().toString().trimEnd('/'),
+        )
+        // The bridge is exposed only to our trusted top document; the iframe receives no Jellyfin token.
+        // Accept messages only from the exact active iframe and its advertised HTTPS origin.
+        val progressScript = if (bridgeAvailable) """
+            <script>
+            window.addEventListener('message', function(e) {
+              const frame = document.getElementById('megaplay-frame');
+              if (!frame || e.source !== frame.contentWindow || e.origin !== $expectedOrigin) return;
+              let data = e.data;
+              if (typeof data === 'string') {
+                if (data.length > 16384) return;
+                try { data = JSON.parse(data); } catch (_) { return; }
+              }
+              if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+              try {
+                const payload = JSON.stringify({generation:$generation,event:data});
+                if (payload.length <= 16384) window.NovaPlaybackProgress.postMessage(payload);
+              } catch (_) {}
+            });
+            </script>
+        """.trimIndent() else ""
         val page = """
             <!doctype html>
             <html>
             <head>
                 <meta name="viewport" content="width=device-width,initial-scale=1">
                 <style>html,body{margin:0;background:#000;height:100%}iframe{border:0;width:100%;height:100%;display:block}</style>
+              $progressScript
             </head>
-            <body><iframe title="MegaPlay" src="$url" sandbox="allow-scripts allow-same-origin allow-presentation"
+            <body><iframe id="megaplay-frame" title="MegaPlay" src="$url" sandbox="allow-scripts allow-same-origin allow-presentation"
               referrerpolicy="no-referrer" allow="fullscreen; autoplay; picture-in-picture" allowfullscreen></iframe></body>
             </html>
         """.trimIndent()
         browser?.loadDataWithBaseURL(EMBED_ORIGIN, page, "text/html", "UTF-8", null)
         embedLoaded = true
         focusWebPage()
+        if (!bridgeAvailable) {
+            message("This WebView cannot track MegaPlay progress. Use the Jellyfin player to save your position.")
+        } else if (requestedTicks > 0) {
+            if (source.resumeParameter == null) {
+                message("This source has no known resume support. Your saved position is protected.")
+            } else {
+                lifecycleScope.launch {
+                    kotlinx.coroutines.delay(20_000L)
+                    if (!closing && progressGeneration == generation && !resumeConfirmed) {
+                        message("MegaPlay has not confirmed resume. Your saved position is protected.")
+                    }
+                }
+            }
+        }
     }
 
     private fun openNativePlayer(): Boolean {
         val fallback = nativeFallback ?: return false
-        startActivity(fallback)
-        finish()
+        closePlayer(fallback)
         return true
+    }
+
+    private fun closePlayer(fallback: Intent? = null) {
+        if (closing) return
+        closing = true
+        val reporter = progressReporter
+        reporter?.stop(latestTicks)
+        lifecycleScope.launch {
+            if (reporter != null) {
+                val stopped = withTimeoutOrNull(4000L) { reporter.awaitStopped(); true }
+                if (stopped != true && fallback != null) reporter.cancel()
+            }
+            if (fallback != null) {
+                fallback.putExtra(PlayerActivity.EXTRA_TICKS, latestTicks)
+                startActivity(fallback)
+            }
+            finish()
+        }
     }
 
     private fun createBrowser(profile: String): WebView? {
@@ -369,6 +471,7 @@ class WebPlaybackActivity : ComponentActivity() {
             toolbar.removeCallbacks(hideToolbar)
             surface.hidePointer()
         }
+        if (!closing) progressReporter?.progress(latestTicks, true)
         browser?.onPause()
         super.onPause()
     }
@@ -376,10 +479,12 @@ class WebPlaybackActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         browser?.onResume()
+        lastProgressSentAt = 0L
         if (::toolbar.isInitialized) scheduleToolbarHide()
     }
 
     override fun onDestroy() {
+        progressReporter?.stop(latestTicks)
         if (::toolbar.isInitialized) toolbar.removeCallbacks(hideToolbar)
         val callback = fullscreenCallback
         fullscreenCallback = null
@@ -398,7 +503,8 @@ class WebPlaybackActivity : ComponentActivity() {
         private const val EXTRA_EMBED = "megaplay_embed"
         private const val EXTRA_START_TICKS = "megaplay_start_ticks"
         private const val EXTRA_NATIVE_FALLBACK = "native_fallback"
-        private const val EMBED_ORIGIN = "https://appassets.androidplatform.net/megaplay/"
+        private const val EMBED_BRIDGE_ORIGIN = "https://appassets.androidplatform.net"
+        private const val EMBED_ORIGIN = "$EMBED_BRIDGE_ORIGIN/megaplay/"
 
         fun start(context: Context, itemId: String, embed: Boolean, startTicks: Long = 0L) =
             context.startActivity(playerIntent(context, itemId, embed, startTicks))

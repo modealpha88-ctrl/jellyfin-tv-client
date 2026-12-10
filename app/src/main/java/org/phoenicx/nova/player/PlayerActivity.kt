@@ -308,7 +308,7 @@ class PlayerActivity : ComponentActivity() {
 
     companion object {
         private const val EXTRA_ID = "id"
-        private const val EXTRA_TICKS = "ticks"
+        internal const val EXTRA_TICKS = "ticks"
         private const val EXTRA_SOURCE = "source"
         private const val EXTRA_AUDIO = "audio"
         private const val EXTRA_SUB = "sub"
