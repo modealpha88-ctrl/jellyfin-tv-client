@@ -11,7 +11,7 @@ import org.phoenicx.nova.data.PlaybackSource
 /** Serialize start/progress/stop so that late progress cannot overwrite the final position. */
 internal class EmbedProgressReporter(private val itemId: String, private val profile: String) {
     private data class Update(val ticks: Long, val paused: Boolean, val stop: Boolean = false)
-    private val updates = Channel<Update>(Channel.UNLIMITED)
+    private val updates = Channel<Update>(Channel.CONFLATED)
     private val app = NovaApp.instance
     private val source = PlaybackSource(
         url = "", mediaSourceId = itemId, playSessionId = null,
@@ -21,13 +21,13 @@ internal class EmbedProgressReporter(private val itemId: String, private val pro
         var started = false
         for (update in updates) {
             if (app.prefs.activeKey != profile) break
-            if (update.stop) {
-                if (started) app.api.reportStopped(itemId, source, update.ticks)
-                break
-            }
             if (!started) {
                 app.api.reportStart(itemId, source, update.ticks)
                 started = true
+            }
+            if (update.stop) {
+                if (app.prefs.activeKey == profile) app.api.reportStopped(itemId, source, update.ticks)
+                break
             }
             if (app.prefs.activeKey == profile)
                 app.api.reportProgress(itemId, source, update.ticks, update.paused)
