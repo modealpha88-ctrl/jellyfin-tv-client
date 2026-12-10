@@ -14,7 +14,7 @@ import androidx.webkit.WebViewCompat
 
 class MainActivity : Activity() {
     companion object {
-        private const val DEFAULT_SERVER_URL = "https://jellyfin.tail10db3f.ts.net"
+        private const val DEFAULT_SERVER_URL = ""
     }
     private lateinit var web: WebView
     override fun onCreate(state: Bundle?) {
