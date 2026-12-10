@@ -31,6 +31,7 @@ data class PlaybackSource(
     val streams: List<MediaStreamInfo> = emptyList(),
     val defaultAudioIndex: Int? = null,
     val defaultSubtitleIndex: Int? = null,
+    val isMegaPlayExternal: Boolean = false,
 )
 
 data class ExternalSub(val url: String, val language: String?, val title: String, val mime: String, val index: Int = -1)
@@ -365,6 +366,21 @@ class JellyfinApi(private val prefs: Prefs) {
 
     // ---------- Playback ----------
 
+    suspend fun megaPlayExternalSource(itemId: String): PlaybackSource {
+        val id = Uri.encode(itemId)
+        val response = JSONObject(call("POST", "/MegaPlayWeb/Playback/$id/External"))
+        val ticket = response.optStringOrNull("Ticket")?.takeIf { it.isNotBlank() }
+            ?: throw ApiException("MegaPlay did not provide an external stream")
+        return PlaybackSource(
+            url = "$server/MegaPlayWeb/Playback/ExternalStream/${Uri.encode(ticket)}",
+            mediaSourceId = itemId,
+            playSessionId = null,
+            isTranscoding = false,
+            externalSubs = emptyList(),
+            isMegaPlayExternal = true,
+        )
+    }
+
     suspend fun playbackInfo(itemId: String, startTicks: Long, profile: JSONObject, allowDirect: Boolean, forceDirect: Boolean = false, sel: PlaySelection? = null): PlaybackSource {
         val maxBitrate = if (prefs.maxBitrateMbps > 0) prefs.maxBitrateMbps * 1_000_000 else 200_000_000
         val body = JSONObject()
@@ -479,3 +495,4 @@ val deviceName: String by lazy {
     fun clean(v: String?) = v?.filter { it in ' '..'~' && it != '"' && it != ',' }?.trim()?.takeIf { it.isNotEmpty() }
     clean(given) ?: clean("${Build.MANUFACTURER} ${Build.MODEL}".takeIf { !Build.MODEL.isNullOrBlank() }) ?: "Android device"
 }
+
