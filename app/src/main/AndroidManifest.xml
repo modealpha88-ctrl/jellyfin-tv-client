@@ -24,9 +24,9 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
-        android:banner="@drawable/banner_phoenixa"
-        android:icon="@mipmap/ic_phoenixa"
-        android:roundIcon="@mipmap/ic_phoenixa"
+        android:banner="@drawable/netflin_banner"
+        android:icon="@drawable/netflin_icon"
+        android:roundIcon="@drawable/netflin_icon"
         android:label="@string/app_name"
         android:largeHeap="true"
         android:theme="@style/Theme.Nova"
@@ -35,8 +35,8 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:banner="@drawable/banner_phoenixa"
-            android:icon="@mipmap/ic_phoenixa"
+            android:banner="@drawable/netflin_banner"
+            android:icon="@drawable/netflin_icon"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout"
             android:windowSoftInputMode="adjustNothing">
             <intent-filter>

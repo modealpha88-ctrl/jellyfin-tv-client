@@ -4,9 +4,16 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Google Play build: run with -PplayStore=true (signs with your private upload key)
-val playStore = (project.findProperty("playStore") as String?) == "true"
-val uploadKeystore: String? = System.getenv("UPLOAD_KEYSTORE_FILE")
+val releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+val releaseKeystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+val releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
+val releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+val hasReleaseSigning = listOf(
+    releaseKeystorePath,
+    releaseKeystorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword,
+).all { !it.isNullOrBlank() }
 
 android {
     namespace = "org.phoenicx.nova"
@@ -17,25 +24,19 @@ android {
     applicationId = "com.modealpha88.jellyfintv"
         minSdk = 24
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0-native"
+        versionCode = 4
+        versionName = "1.0.1"
         // One app for TV and phone: "leanback" (TV) is not required, so phones and tablets can install it too.
         manifestPlaceholders["leanbackRequired"] = "false"
     }
 
     signingConfigs {
-        create("nova") {
-            storeFile = rootProject.file("keystore/nova.jks")
-            storePassword = "phoenicxnova"
-            keyAlias = "nova"
-            keyPassword = "phoenicxnova"
-        }
-        if (uploadKeystore != null) {
-            create("upload") {
-                storeFile = file(uploadKeystore)
-                storePassword = System.getenv("UPLOAD_STORE_PASSWORD")
-                keyAlias = System.getenv("UPLOAD_KEY_ALIAS")
-                keyPassword = System.getenv("UPLOAD_KEY_PASSWORD")
+        if (hasReleaseSigning) {
+            create("releaseEnv") {
+                storeFile = file(requireNotNull(releaseKeystorePath))
+                storePassword = requireNotNull(releaseKeystorePassword)
+                keyAlias = requireNotNull(releaseKeyAlias)
+                keyPassword = requireNotNull(releaseKeyPassword)
             }
         }
     }
@@ -45,11 +46,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (playStore && uploadKeystore != null) signingConfigs.getByName("upload")
-                            else signingConfigs.getByName("nova")
-        }
-        debug {
-            signingConfig = signingConfigs.getByName("nova")
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("releaseEnv")
         }
     }
 
