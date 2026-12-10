@@ -186,8 +186,11 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
         org.phoenicx.nova.tv.WatchNext.sync(context)
     }
     LifecycleResumeEffect(Unit) {
-        if (state.loaded && System.currentTimeMillis() - state.lastRefresh > 4000) {
-            scope.launch { state.load(full = false) }
+        if (state.loaded) {
+            scope.launch {
+                state.load(full = false)
+                org.phoenicx.nova.tv.WatchNext.sync(context)
+            }
         }
         onPauseOrDispose { }
     }
