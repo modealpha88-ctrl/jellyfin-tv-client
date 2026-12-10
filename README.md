@@ -1,12 +1,12 @@
 # Jellyfin TV Client
 
-A dedicated Android TV client for a Jellyfin server. It loads the server's Jellyfin Web interface in a full-screen TV app so server-side custom CSS and web plugins can remain available, while keeping TV launcher and remote navigation support.
+A dedicated native Android TV client for a Jellyfin server with D-pad navigation, Jellyfin API playback, and a documented plugin compatibility layer.
 
 ## Build
 
-Run `./gradlew assembleDebug`. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+Run `gradle assembleDebug`. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
-On first launch, set the server URL in the app preferences implementation before release. The initial build is a functional shell for testing WebView compatibility, TV focus, fullscreen, Anime Hub, MegaPlay, and One Pace playback on the Skyworth TV.
+On first launch, enter your Jellyfin server URL. The app is a native Android TV client with D-pad navigation, Jellyfin API playback, and plugin compatibility tracked in `docs/plugin-compatibility.md`.
 
 ## Signing
 
@@ -17,4 +17,10 @@ Do not commit a keystore. Add these GitHub Actions secrets:
 - `ANDROID_KEY_ALIAS`
 - `ANDROID_KEY_PASSWORD`
 
-The release workflow uses them to sign the APK.
+The release workflow uses them to sign the APK. If they are absent, tag builds remain unsigned for internal sideload testing.
+
+## GitHub releases
+
+Pull requests and `main` pushes run validation in GitHub Actions. To publish an APK, merge to `main`, then push an annotated version tag such as `v0.4.0`. The tag workflow attaches the APK and plugin compatibility report to a GitHub Release.
+
+See [docs/releasing.md](docs/releasing.md) for signing, tagging, and rollback procedures.
