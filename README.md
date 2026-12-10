@@ -17,10 +17,14 @@ Do not commit a keystore. Add these GitHub Actions secrets:
 - `ANDROID_KEY_ALIAS`
 - `ANDROID_KEY_PASSWORD`
 
-The release workflow uses them to sign the APK. If they are absent, tag builds remain unsigned for internal sideload testing.
+The release workflow uses them to sign the APK. All four secrets are required for a tagged release. Main-branch builds produce an unsigned release candidate for inspection.
 
 ## GitHub releases
 
 Pull requests and `main` pushes run validation in GitHub Actions. To publish an APK, merge to `main`, then push an annotated version tag such as `v0.4.0`. The tag workflow attaches the APK and plugin compatibility report to a GitHub Release.
 
 See [docs/releasing.md](docs/releasing.md) for signing, tagging, and rollback procedures.
+
+## Artwork
+
+The Android TV banner and in-app wordmarks use the vector artwork from the [Netflin theme](https://github.com/ahza-code/Netflin). The launcher icon uses the first letter of the same wordmark.
