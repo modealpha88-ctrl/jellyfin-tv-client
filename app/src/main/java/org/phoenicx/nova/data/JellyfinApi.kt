@@ -370,7 +370,7 @@ class JellyfinApi(private val prefs: Prefs) {
     // ---------- Playback ----------
 
     suspend fun megaPlayExternalSource(itemId: String): PlaybackSource {
-        val ticket = MegaPlayTicketResolver { method, path -> call(method, path) }.resolve(itemId)
+        val ticket = MegaPlayPlaybackResolver { method, path -> call(method, path) }.resolve(itemId)
         return PlaybackSource(
             url = "$server/MegaPlayWeb/Playback/ExternalStream/${Uri.encode(ticket)}",
             mediaSourceId = itemId,
@@ -380,6 +380,9 @@ class JellyfinApi(private val prefs: Prefs) {
             isMegaPlayExternal = true,
         )
     }
+
+    internal suspend fun megaPlayEmbedSources(itemId: String): List<MegaPlayEmbedSource> =
+        MegaPlayPlaybackResolver { method, path -> call(method, path) }.embeddedSources(itemId)
 
     suspend fun playbackInfo(itemId: String, startTicks: Long, profile: JSONObject, allowDirect: Boolean, forceDirect: Boolean = false, sel: PlaySelection? = null): PlaybackSource {
         val maxBitrate = if (prefs.maxBitrateMbps > 0) prefs.maxBitrateMbps * 1_000_000 else 200_000_000
@@ -495,6 +498,7 @@ val deviceName: String by lazy {
     fun clean(v: String?) = v?.filter { it in ' '..'~' && it != '"' && it != ',' }?.trim()?.takeIf { it.isNotEmpty() }
     clean(given) ?: clean("${Build.MANUFACTURER} ${Build.MODEL}".takeIf { !Build.MODEL.isNullOrBlank() }) ?: "Android device"
 }
+
 
 
 

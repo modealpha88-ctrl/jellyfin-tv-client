@@ -1,0 +1,81 @@
+package org.phoenicx.nova.data
+
+import org.json.JSONException
+import org.json.JSONObject
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.io.IOException
+
+internal class MegaPlayPlaybackException(message: String) : IOException(message)
+internal data class MegaPlayEmbedSource(val id: String, val name: String, val url: HttpUrl)
+
+// Matches the source discovery and external-ticket flows used by LibraryPlayback.js.
+internal class MegaPlayPlaybackResolver(
+    private val request: suspend (method: String, path: String) -> String,
+) {
+    suspend fun resolve(displayItemId: String): String {
+        val settings = settings(displayItemId)
+        if (!settings.optBoolean("Local")) {
+            throw MegaPlayPlaybackException("MegaPlay does not offer an external stream for this item.")
+        }
+        val nativeItemId = (settings.opt("NativeSource") as? String)
+            ?.takeIf { it.isNotBlank() } ?: displayItemId
+        if (!itemIdPattern.matches(nativeItemId)) {
+            throw MegaPlayPlaybackException("MegaPlay returned an invalid native item ID.")
+        }
+
+        val ticket = response("POST", "/MegaPlayWeb/Playback/$nativeItemId/External", "ticket request")
+        return (ticket.opt("Ticket") as? String)?.takeIf { it.isNotBlank() }
+            ?: throw MegaPlayPlaybackException("MegaPlay returned no playback ticket.")
+    }
+
+    suspend fun embeddedSources(itemId: String): List<MegaPlayEmbedSource> {
+        val settings = settings(itemId)
+        val devices = settings.optJSONObject("Devices")
+        val priority = devices?.optJSONArray("android")
+        val rank = priority?.let { list -> (0 until list.length()).associate { list.optString(it) to it } }
+            .orEmpty()
+        val providers = settings.optJSONArray("Providers") ?: return emptyList()
+        return (0 until providers.length()).mapNotNull { index ->
+            val provider = providers.optJSONObject(index) ?: return@mapNotNull null
+            val id = provider.optString("Id")
+            if (id.isBlank() || id in specialProviders || !provider.optBoolean("Available")) return@mapNotNull null
+            val clients = provider.optJSONArray("Clients")
+            if (clients != null && clients.length() > 0 &&
+                (0 until clients.length()).none { clients.optString(it) == "android" }
+            ) return@mapNotNull null
+            val url = (provider.opt("Url") as? String)?.toHttpUrlOrNull() ?: return@mapNotNull null
+            if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+                url.host == "appassets.androidplatform.net"
+            ) return@mapNotNull null
+            MegaPlayEmbedSource(id, provider.optString("Name").ifBlank { id }.take(60), url)
+        }.distinctBy { it.id }.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
+    }
+
+    private suspend fun settings(itemId: String): JSONObject {
+        if (!itemIdPattern.matches(itemId)) {
+            throw MegaPlayPlaybackException("MegaPlay requires a valid Jellyfin item ID.")
+        }
+        return response("GET", "/MegaPlayWeb/Playback/$itemId", "source lookup")
+    }
+
+    private suspend fun response(method: String, path: String, stage: String): JSONObject {
+        try {
+            return JSONObject(request(method, path))
+        } catch (e: ApiException) {
+            throw MegaPlayPlaybackException("MegaPlay $stage failed (HTTP ${e.code}).")
+        } catch (_: JSONException) {
+            throw MegaPlayPlaybackException("MegaPlay $stage returned an invalid response.")
+        } catch (_: IOException) {
+            throw MegaPlayPlaybackException("Could not reach MegaPlay for the $stage.")
+        }
+    }
+
+    private companion object {
+        val itemIdPattern = Regex("[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+        // These providers need additional lookup, episode mapping, or popup permissions.
+        val specialProviders = setOf("jellyfin", "wrestling", "anime", "one-pace", "youtube", "viduki")
+    }
+}
+
+

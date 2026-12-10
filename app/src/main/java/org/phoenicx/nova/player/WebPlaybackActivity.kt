@@ -1,5 +1,6 @@
 package org.phoenicx.nova.player
 
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -9,6 +10,7 @@ import android.graphics.Paint
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -32,11 +34,14 @@ import kotlinx.coroutines.launch
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.phoenicx.nova.NovaApp
+import org.phoenicx.nova.data.MegaPlayEmbedSource
+import org.phoenicx.nova.data.MegaPlayPlaybackException
 import java.io.IOException
 import java.security.MessageDigest
 
-/** Opens the server's web player with its own Jellyfin login and plugin scripts. */
+/** Hosts either a sandboxed MegaPlay embed or the server's Jellyfin Web client. */
 class WebPlaybackActivity : ComponentActivity() {
+    private var embedMode = false
     private var browser: WebView? = null
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
@@ -47,6 +52,7 @@ class WebPlaybackActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        embedMode = intent.getBooleanExtra(EXTRA_EMBED, false)
         val app = NovaApp.instance
         val server = app.api.server.toHttpUrlOrNull()
         val profile = app.prefs.activeKey
@@ -63,8 +69,13 @@ class WebPlaybackActivity : ComponentActivity() {
             .query(null)
             .fragment(null)
             .build()
-        val embeddedBrowser = createBrowser(profile)
+        val embeddedBrowser = createBrowser(if (embedMode) "megaplay:$profile" else profile)
         if (embeddedBrowser == null) {
+            if (embedMode) {
+                message("Update Android System WebView to use the MegaPlay player.")
+                finish()
+                return
+            }
             lifecycleScope.launch {
                 val episode = episodeUrl(webHome, itemId)
                 try {
@@ -83,9 +94,9 @@ class WebPlaybackActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(18, 18, 18))
         }
-        openEpisode = Button(this).apply { text = "Open episode" }
+        openEpisode = Button(this).apply { text = if (embedMode) "MegaPlay sources" else "Open episode" }
         close = Button(this).apply {
-            text = "Close Jellyfin Web"
+            text = if (embedMode) "Close player" else "Close Jellyfin Web"
             setOnClickListener { finish() }
         }
         layout.addView(LinearLayout(this).apply {
@@ -100,6 +111,9 @@ class WebPlaybackActivity : ComponentActivity() {
         embeddedBrowser.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val target = request.url
+                if (embedMode) {
+                    return request.isForMainFrame || target.scheme !in setOf("https", "about", "blob")
+                }
                 if (!request.isForMainFrame) {
                     return target.scheme !in setOf("https", "http", "about", "blob")
                 }
@@ -111,7 +125,7 @@ class WebPlaybackActivity : ComponentActivity() {
                 (view.parent as? FrameLayout)?.removeView(view)
                 view.destroy()
                 browser = null
-                message("The Jellyfin Web player closed. Try opening it again.")
+                message("The web player closed. Try opening it again.")
                 finish()
                 return true
             }
@@ -139,6 +153,11 @@ class WebPlaybackActivity : ComponentActivity() {
                 if (fullscreenView != null) exitFullscreen(layout) else finish()
             }
         })
+        if (embedMode) {
+            openEpisode.setOnClickListener { loadEmbedSources(itemId, autoPlay = false) }
+            loadEmbedSources(itemId, autoPlay = true)
+            return
+        }
         openEpisode.setOnClickListener {
             lifecycleScope.launch {
                 embeddedBrowser.loadUrl(episodeUrl(webHome, itemId).toString())
@@ -151,6 +170,51 @@ class WebPlaybackActivity : ComponentActivity() {
                 focusWebPage()
             }
         }
+    }
+
+    private fun loadEmbedSources(itemId: String, autoPlay: Boolean) {
+        openEpisode.isEnabled = false
+        openEpisode.text = "Loading MegaPlay sources…"
+        lifecycleScope.launch {
+            try {
+                val sources = NovaApp.instance.api.megaPlayEmbedSources(itemId)
+                if (sources.isEmpty()) {
+                    message("MegaPlay has no supported Android embed for this item.")
+                    return@launch
+                }
+                if (autoPlay) {
+                    loadEmbed(sources.first())
+                } else {
+                    AlertDialog.Builder(this@WebPlaybackActivity)
+                        .setTitle("MegaPlay sources")
+                        .setItems(sources.map { it.name }.toTypedArray()) { _, index -> loadEmbed(sources[index]) }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            } catch (e: MegaPlayPlaybackException) {
+                message(e.message ?: "Could not load MegaPlay sources.")
+            } finally {
+                openEpisode.text = "MegaPlay sources"
+                openEpisode.isEnabled = true
+            }
+        }
+    }
+
+    private fun loadEmbed(source: MegaPlayEmbedSource) {
+        val url = TextUtils.htmlEncode(source.url.toString())
+        val page = """
+            <!doctype html>
+            <html>
+            <head>
+                <meta name="viewport" content="width=device-width,initial-scale=1">
+                <style>html,body{margin:0;background:#000;height:100%}iframe{border:0;width:100%;height:100%;display:block}</style>
+            </head>
+            <body><iframe title="MegaPlay" src="$url" sandbox="allow-scripts allow-same-origin allow-presentation"
+              referrerpolicy="no-referrer" allow="fullscreen; autoplay; picture-in-picture" allowfullscreen></iframe></body>
+            </html>
+        """.trimIndent()
+        browser?.loadDataWithBaseURL(EMBED_ORIGIN, page, "text/html", "UTF-8", null)
+        focusWebPage()
     }
 
     private fun createBrowser(profile: String): WebView? {
@@ -228,7 +292,7 @@ class WebPlaybackActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        browser?.saveState(outState)
+        if (!embedMode) browser?.saveState(outState)
     }
 
     override fun onPause() {
@@ -256,10 +320,14 @@ class WebPlaybackActivity : ComponentActivity() {
 
     companion object {
         private const val EXTRA_ITEM_ID = "web_item_id"
+        private const val EXTRA_EMBED = "megaplay_embed"
+        private const val EMBED_ORIGIN = "https://appassets.androidplatform.net/megaplay/"
 
-        fun start(context: Context, itemId: String) {
+        fun start(context: Context, itemId: String, embed: Boolean) {
             context.startActivity(
-                Intent(context, WebPlaybackActivity::class.java).putExtra(EXTRA_ITEM_ID, itemId),
+                Intent(context, WebPlaybackActivity::class.java)
+                    .putExtra(EXTRA_ITEM_ID, itemId)
+                    .putExtra(EXTRA_EMBED, embed),
             )
         }
     }
@@ -346,4 +414,5 @@ private class RemotePointerSurface(context: Context) : FrameLayout(context) {
         }
     }
 }
+
 

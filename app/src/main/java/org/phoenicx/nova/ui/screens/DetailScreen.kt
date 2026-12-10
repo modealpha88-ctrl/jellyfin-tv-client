@@ -537,6 +537,7 @@ private fun ActionRow(
     seasonName: String? = null,
 ) {
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val tv = org.phoenicx.nova.NovaApp.instance.isTv
     // TV: the buttons stay inside the page and move to a second line if they don't fit (never cut or squeezed)
     // Phones: one line that slides sideways
@@ -561,6 +562,12 @@ private fun ActionRow(
             else -> "Play"
         }
         NovaButton(label.trim(), Icons.Filled.PlayArrow, primary = true, focusRequester = playRequester, compact = tv) { onPlay(false) }
+        val embedItem = if (item.isSeries) nextUp else item
+        if (tv && embedItem != null && (embedItem.isEpisode || embedItem.type == "Movie")) {
+            NovaButton("MegaPlay embed", compact = true) {
+                org.phoenicx.nova.player.WebPlaybackActivity.start(context, embedItem.id, embed = true)
+            }
+        }
         if (!item.isSeries && item.playbackPositionTicks > 0 && !item.played) {
             NovaButton("From Start", Icons.Outlined.Replay, compact = tv) { onPlay(true) }
         }
@@ -711,3 +718,4 @@ private fun DownloadButton(item: Item, nextUp: Item?, seasonEpisodes: List<Item>
         }
     }
 }
+

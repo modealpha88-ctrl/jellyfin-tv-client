@@ -181,7 +181,7 @@ class PlayerActivity : ComponentActivity() {
                     PlayerScreen(
                         controller,
                         onExit = { finish() },
-                        onOpenWeb = { id -> WebPlaybackActivity.start(this@PlayerActivity, id) },
+                        onOpenWeb = { id, embed -> WebPlaybackActivity.start(this@PlayerActivity, id, embed) },
                         registerRescue = { rescue = it },
                         registerMediaKeys = { mediaKeys = it },
                     )
@@ -342,7 +342,7 @@ private enum class Panel { None, Subtitles, Audio, Speed, Quick, SubSearch }
 private fun PlayerScreen(
     c: PlayerController,
     onExit: () -> Unit,
-    onOpenWeb: (String) -> Unit,
+    onOpenWeb: (String, Boolean) -> Unit,
     registerRescue: ((() -> Unit)) -> Unit,
     registerMediaKeys: (((Int, Int) -> Boolean)) -> Unit,
 ) {
@@ -802,7 +802,10 @@ private fun PlayerScreen(
                 }
                 if (!touch) c.webPlaybackItemId?.let { id ->
                     Spacer(Modifier.height(12.dp))
-                    NovaButton("Open in Jellyfin Web") { onOpenWeb(id) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        NovaButton("Play MegaPlay embed") { onOpenWeb(id, true) }
+                        NovaButton("Open in Jellyfin Web") { onOpenWeb(id, false) }
+                    }
                 }
             }
         }
@@ -1420,4 +1423,5 @@ private fun QuickPanel(c: PlayerController, showInfo: Boolean, onPick: (Panel) -
         }
     }
 }
+
 
