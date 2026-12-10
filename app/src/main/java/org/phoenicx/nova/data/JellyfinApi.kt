@@ -150,6 +150,9 @@ class JellyfinApi(private val prefs: Prefs) {
         return o.optString("ServerName", "Jellyfin")
     }
 
+    suspend fun webServerId(): String? =
+        JSONObject(call("GET", "/System/Info/Public", tokenOverride = null)).optStringOrNull("Id")
+
     suspend fun login(base: String, user: String, pass: String) {
         val body = JSONObject().put("Username", user).put("Pw", pass)
         val o = JSONObject(call("POST", "/Users/AuthenticateByName", body, base, null))
@@ -495,4 +498,5 @@ val deviceName: String by lazy {
     fun clean(v: String?) = v?.filter { it in ' '..'~' && it != '"' && it != ',' }?.trim()?.takeIf { it.isNotEmpty() }
     clean(given) ?: clean("${Build.MANUFACTURER} ${Build.MODEL}".takeIf { !Build.MODEL.isNullOrBlank() }) ?: "Android device"
 }
+
 
