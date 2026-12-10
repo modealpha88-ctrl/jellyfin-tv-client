@@ -25,14 +25,15 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Install Android SDK packages
-        run: "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
       - name: Check for committed secrets
         shell: bash
         run: |
-          ! git grep -n -I -E "(storePassword\\s*=\\s*[\\\"']|keyPassword\\s*=\\s*[\\\"']|api[_-]?key=[A-Za-z0-9_-]{16,}|AccessToken[:=][A-Za-z0-9._-]{16,})" -- . ':!README.md' ':!docs'
+          ! git grep -q -I -E "(storePassword\\s*=\\s*[\\\"']|keyPassword\\s*=\\s*[\\\"']|api[_-]?key=[A-Za-z0-9_-]{16,}|AccessToken[:=][A-Za-z0-9._-]{16,})" -- . ':!README.md' ':!docs'
       - name: Run checks
         run: gradle --no-daemon check lintDebug
       - name: Build debug APK
@@ -59,7 +60,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Install Android SDK packages
-        run: "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
