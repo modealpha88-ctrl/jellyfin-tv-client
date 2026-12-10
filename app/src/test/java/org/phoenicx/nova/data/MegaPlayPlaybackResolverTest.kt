@@ -5,14 +5,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class MegaPlayTicketResolverTest {
+class MegaPlayPlaybackResolverTest {
     private val displayed = "11111111111111111111111111111111"
     private val linked = "22222222222222222222222222222222"
 
     @Test
     fun requestsTicketForNativeSourceReturnedByMegaPlay() = runBlocking {
         val requests = mutableListOf<Pair<String, String>>()
-        val resolver = MegaPlayTicketResolver { method, path ->
+        val resolver = MegaPlayPlaybackResolver { method, path ->
             requests += method to path
             if (method == "GET") """{"Local":true,"NativeSource":"$linked"}"""
             else """{"Ticket":"fixture-ticket"}"""
@@ -30,7 +30,7 @@ class MegaPlayTicketResolverTest {
 
     @Test
     fun usesDisplayedItemWhenNoAlternateNativeSourceIsSet() = runBlocking {
-        val resolver = MegaPlayTicketResolver { method, path ->
+        val resolver = MegaPlayPlaybackResolver { method, path ->
             if (method == "GET") """{"Local":true,"NativeSource":null}"""
             else {
                 assertEquals("/MegaPlayWeb/Playback/$displayed/External", path)
@@ -43,7 +43,7 @@ class MegaPlayTicketResolverTest {
 
     @Test
     fun skipsTicketForBrowserOnlyProvider() = runBlocking {
-        val resolver = MegaPlayTicketResolver { method, _ ->
+        val resolver = MegaPlayPlaybackResolver { method, _ ->
             assertEquals("GET", method)
             """{"Local":false,"NativeLink":true,"NativeSource":"$linked","Providers":[{"Available":true}]}"""
         }
@@ -56,7 +56,7 @@ class MegaPlayTicketResolverTest {
 
     @Test
     fun reportsTicketFailureWithoutEchoingServerResponse() = runBlocking {
-        val resolver = MegaPlayTicketResolver { method, _ ->
+        val resolver = MegaPlayPlaybackResolver { method, _ ->
             if (method == "GET") """{"Local":true}"""
             else throw ApiException("sensitive response text", 403)
         }
@@ -66,7 +66,7 @@ class MegaPlayTicketResolverTest {
 
     @Test
     fun rejectsAnInvalidNativeSourceWithoutRequestingATicket() = runBlocking {
-        val resolver = MegaPlayTicketResolver { method, _ ->
+        val resolver = MegaPlayPlaybackResolver { method, _ ->
             assertEquals("GET", method)
             """{"Local":true,"NativeSource":"../../not-an-item"}"""
         }
@@ -74,10 +74,40 @@ class MegaPlayTicketResolverTest {
         assertEquals("MegaPlay returned an invalid native item ID.", failureMessage(resolver))
     }
 
-    private suspend fun failureMessage(resolver: MegaPlayTicketResolver): String? {
+    @Test
+    fun listsAdvertisedAndroidEmbedsInOrderEvenWhenLocalIsFalse() = runBlocking {
+        val resolver = MegaPlayPlaybackResolver { method, path ->
+            assertEquals("GET", method)
+            assertEquals("/MegaPlayWeb/Playback/$displayed", path)
+            """
+                {
+                    "Local": false,
+                    "Devices": { "android": ["preferred", "backup"] },
+                    "Providers": [
+                        {"Id":"backup","Available":true,"Url":"https://second.example/embed"},
+                        {"Id":"desktop","Available":true,"Clients":["desktop"],"Url":"https://desktop.example/embed"},
+                        {"Id":"insecure","Available":true,"Url":"http://insecure.example/embed"},
+                        {"Id":"disabled","Available":false,"Url":"https://disabled.example/embed"},
+                        {"Id":"credentials","Available":true,"Url":"https://user:secret@host.example/embed"},
+                        {"Id":"preferred","Name":"Preferred","Available":true,"Clients":["android"],"Url":"https://first.example/embed"},
+                        {"Id":"viduki","Available":true,"Url":"https://special.example/embed"},
+                        {"Id":"self","Available":true,"Url":"https://appassets.androidplatform.net/embed"}
+                    ]
+                }
+            """.trimIndent()
+        }
+
+        val sources = resolver.embeddedSources(displayed)
+        assertEquals(listOf("preferred", "backup"), sources.map { it.id })
+        assertEquals("Preferred", sources.first().name)
+        assertEquals("https://first.example/embed", sources.first().url.toString())
+    }
+
+    private suspend fun failureMessage(resolver: MegaPlayPlaybackResolver): String? {
         val failure = runCatching { resolver.resolve(displayed) }.exceptionOrNull()
         assertTrue(failure is MegaPlayPlaybackException)
         return failure?.message
     }
 }
+
 
