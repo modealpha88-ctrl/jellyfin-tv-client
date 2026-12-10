@@ -2,6 +2,7 @@ package org.phoenicx.nova.player
 
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
@@ -12,6 +13,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.text.TextUtils
 import android.view.KeyEvent
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -27,6 +29,7 @@ import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -39,20 +42,32 @@ import org.phoenicx.nova.data.MegaPlayPlaybackException
 import java.io.IOException
 import java.security.MessageDigest
 
+private const val CONTROLS_IDLE_MS = 3500L
+
 /** Hosts either a sandboxed MegaPlay embed or the server's Jellyfin Web client. */
 class WebPlaybackActivity : ComponentActivity() {
     private var embedMode = false
+    private var embedLoaded = false
+    private var startTicks = 0L
+    private var nativeFallback: Intent? = null
     private var browser: WebView? = null
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private lateinit var root: FrameLayout
     private lateinit var surface: RemotePointerSurface
+    private lateinit var toolbar: LinearLayout
     private lateinit var openEpisode: Button
     private lateinit var close: Button
+    private val hideToolbar = Runnable {
+        if (embedLoaded && !toolbar.hasFocus()) toolbar.visibility = View.GONE
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         embedMode = intent.getBooleanExtra(EXTRA_EMBED, false)
+        startTicks = intent.getLongExtra(EXTRA_START_TICKS, 0L)
+        nativeFallback = IntentCompat.getParcelableExtra(intent, EXTRA_NATIVE_FALLBACK, Intent::class.java)
+            ?.takeIf { it.component == ComponentName(this, PlayerActivity::class.java) }
         val app = NovaApp.instance
         val server = app.api.server.toHttpUrlOrNull()
         val profile = app.prefs.activeKey
@@ -72,8 +87,10 @@ class WebPlaybackActivity : ComponentActivity() {
         val embeddedBrowser = createBrowser(if (embedMode) "megaplay:$profile" else profile)
         if (embeddedBrowser == null) {
             if (embedMode) {
-                message("Update Android System WebView to use the MegaPlay player.")
-                finish()
+                if (!openNativePlayer()) {
+                    message("Update Android System WebView to use the MegaPlay player.")
+                    finish()
+                }
                 return
             }
             lifecycleScope.launch {
@@ -99,13 +116,25 @@ class WebPlaybackActivity : ComponentActivity() {
             text = if (embedMode) "Close player" else "Close Jellyfin Web"
             setOnClickListener { finish() }
         }
-        layout.addView(LinearLayout(this).apply {
+        toolbar = LinearLayout(this).apply {
+            if (embedMode) setBackgroundColor(0xE6121212.toInt())
             addView(openEpisode)
+            if (nativeFallback != null) {
+                addView(Button(this@WebPlaybackActivity).apply {
+                    text = "Jellyfin player"
+                    setOnClickListener { openNativePlayer() }
+                })
+            }
             addView(close)
-        })
-        surface = RemotePointerSurface(this).apply { addView(embeddedBrowser) }
+        }
+        if (!embedMode) layout.addView(toolbar)
+        surface = RemotePointerSurface(this, autoHide = embedMode).apply {
+            isFocusableInTouchMode = embedMode
+            addView(embeddedBrowser)
+        }
         layout.addView(surface, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(layout, FrameLayout.LayoutParams(-1, -1))
+        if (embedMode) root.addView(toolbar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         setContentView(root)
 
         embeddedBrowser.webViewClient = object : WebViewClient() {
@@ -138,6 +167,11 @@ class WebPlaybackActivity : ComponentActivity() {
                 }
                 fullscreenView = view
                 fullscreenCallback = callback
+                if (embedMode) {
+                    toolbar.removeCallbacks(hideToolbar)
+                    toolbar.visibility = View.GONE
+                    surface.hidePointer()
+                }
                 surface.removeView(embeddedBrowser)
                 surface.addView(view)
                 layout.removeView(surface)
@@ -179,7 +213,7 @@ class WebPlaybackActivity : ComponentActivity() {
             try {
                 val sources = NovaApp.instance.api.megaPlayEmbedSources(itemId)
                 if (sources.isEmpty()) {
-                    message("MegaPlay has no supported Android embed for this item.")
+                    if (!autoPlay || !openNativePlayer()) message("MegaPlay has no supported Android embed for this item.")
                     return@launch
                 }
                 if (autoPlay) {
@@ -192,7 +226,7 @@ class WebPlaybackActivity : ComponentActivity() {
                         .show()
                 }
             } catch (e: MegaPlayPlaybackException) {
-                message(e.message ?: "Could not load MegaPlay sources.")
+                if (!autoPlay || !openNativePlayer()) message(e.message ?: "Could not load MegaPlay sources.")
             } finally {
                 openEpisode.text = "MegaPlay sources"
                 openEpisode.isEnabled = true
@@ -201,7 +235,7 @@ class WebPlaybackActivity : ComponentActivity() {
     }
 
     private fun loadEmbed(source: MegaPlayEmbedSource) {
-        val url = TextUtils.htmlEncode(source.url.toString())
+        val url = TextUtils.htmlEncode(source.urlAt(startTicks).toString())
         val page = """
             <!doctype html>
             <html>
@@ -214,7 +248,15 @@ class WebPlaybackActivity : ComponentActivity() {
             </html>
         """.trimIndent()
         browser?.loadDataWithBaseURL(EMBED_ORIGIN, page, "text/html", "UTF-8", null)
+        embedLoaded = true
         focusWebPage()
+    }
+
+    private fun openNativePlayer(): Boolean {
+        val fallback = nativeFallback ?: return false
+        startActivity(fallback)
+        finish()
+        return true
     }
 
     private fun createBrowser(profile: String): WebView? {
@@ -256,21 +298,48 @@ class WebPlaybackActivity : ComponentActivity() {
     }
 
     private fun focusWebPage() {
-        browser?.requestFocus()
+        if (browser?.requestFocus() != true && embedMode) surface.requestFocus()
         surface.showPointer()
+        scheduleToolbarHide()
+    }
+
+    private fun scheduleToolbarHide() {
+        if (!embedMode || !embedLoaded || toolbar.visibility != View.VISIBLE) return
+        toolbar.removeCallbacks(hideToolbar)
+        if (!toolbar.hasFocus()) toolbar.postDelayed(hideToolbar, CONTROLS_IDLE_MS)
+    }
+
+    private fun focusToolbar(): Boolean {
+        if (fullscreenView != null) return false
+        toolbar.visibility = View.VISIBLE
+        toolbar.removeCallbacks(hideToolbar)
+        val focused = openEpisode.requestFocus() || close.requestFocus()
+        if (focused && embedMode) surface.hidePointer()
+        return focused
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (!::surface.isInitialized) return super.dispatchKeyEvent(event)
-        val toolbarFocused = fullscreenView == null && (openEpisode.hasFocus() || close.hasFocus())
+        val toolbarFocused = fullscreenView == null && toolbar.hasFocus()
+        if (embedMode && fullscreenView == null && event.keyCode == KeyEvent.KEYCODE_MENU) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                if (toolbarFocused && embedLoaded) {
+                    focusWebPage()
+                    toolbar.visibility = View.GONE
+                } else {
+                    focusToolbar()
+                }
+            }
+            return true
+        }
         if (toolbarFocused && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
             if (event.action == KeyEvent.ACTION_DOWN) focusWebPage()
             return true
         }
-        if (!toolbarFocused && surface.handleRemote(event) {
-                fullscreenView == null && openEpisode.requestFocus()
-            }
-        ) return true
+        if (!toolbarFocused && surface.handleRemote(event, ::focusToolbar)) {
+            if (event.action == KeyEvent.ACTION_DOWN) scheduleToolbarHide()
+            return true
+        }
         return super.dispatchKeyEvent(event)
     }
 
@@ -296,6 +365,10 @@ class WebPlaybackActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        if (embedMode && ::toolbar.isInitialized) {
+            toolbar.removeCallbacks(hideToolbar)
+            surface.hidePointer()
+        }
         browser?.onPause()
         super.onPause()
     }
@@ -303,9 +376,11 @@ class WebPlaybackActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         browser?.onResume()
+        if (::toolbar.isInitialized) scheduleToolbarHide()
     }
 
     override fun onDestroy() {
+        if (::toolbar.isInitialized) toolbar.removeCallbacks(hideToolbar)
         val callback = fullscreenCallback
         fullscreenCallback = null
         fullscreenView = null
@@ -321,33 +396,60 @@ class WebPlaybackActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_ITEM_ID = "web_item_id"
         private const val EXTRA_EMBED = "megaplay_embed"
+        private const val EXTRA_START_TICKS = "megaplay_start_ticks"
+        private const val EXTRA_NATIVE_FALLBACK = "native_fallback"
         private const val EMBED_ORIGIN = "https://appassets.androidplatform.net/megaplay/"
 
-        fun start(context: Context, itemId: String, embed: Boolean) {
+        fun start(context: Context, itemId: String, embed: Boolean, startTicks: Long = 0L) =
+            context.startActivity(playerIntent(context, itemId, embed, startTicks))
+
+        fun startDefault(context: Context, itemId: String, startTicks: Long, nativePlayer: Intent) =
             context.startActivity(
-                Intent(context, WebPlaybackActivity::class.java)
-                    .putExtra(EXTRA_ITEM_ID, itemId)
-                    .putExtra(EXTRA_EMBED, embed),
+                playerIntent(context, itemId, embed = true, startTicks = startTicks)
+                    .putExtra(EXTRA_NATIVE_FALLBACK, nativePlayer),
             )
-        }
+
+        private fun playerIntent(context: Context, itemId: String, embed: Boolean, startTicks: Long) =
+            Intent(context, WebPlaybackActivity::class.java)
+                .putExtra(EXTRA_ITEM_ID, itemId)
+                .putExtra(EXTRA_EMBED, embed)
+                .putExtra(EXTRA_START_TICKS, startTicks)
     }
 }
 
 /** Gives a TV remote a visible pointer for links and controls inside embedded web players. */
-private class RemotePointerSurface(context: Context) : FrameLayout(context) {
+private class RemotePointerSurface(context: Context, private val autoHide: Boolean) : FrameLayout(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val density = resources.displayMetrics.density
     private var cursorX = 0f
     private var cursorY = 0f
     private var visible = false
+    private var positioned = false
+    private val hideCursor = Runnable { hidePointer() }
 
     fun showPointer() {
-        if (!visible) {
+        if (!positioned || (!visible && !autoHide)) {
             cursorX = width / 2f
             cursorY = height / 2f
+            positioned = width > 0 && height > 0
         }
         visible = true
+        if (autoHide) {
+            removeCallbacks(hideCursor)
+            postDelayed(hideCursor, CONTROLS_IDLE_MS)
+        }
         invalidate()
+    }
+
+    fun hidePointer() {
+        removeCallbacks(hideCursor)
+        visible = false
+        invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(hideCursor)
+        super.onDetachedFromWindow()
     }
 
     override fun dispatchDraw(canvas: Canvas) {
@@ -371,11 +473,12 @@ private class RemotePointerSurface(context: Context) : FrameLayout(context) {
         val activate = key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER
         if ((direction == null && !activate) || width < 2 || height < 2) return false
         if (event.action != KeyEvent.ACTION_DOWN) return true
+        val wasVisible = visible
         showPointer()
         cursorX = cursorX.coerceIn(0f, width - 1f)
         cursorY = cursorY.coerceIn(0f, height - 1f)
         if (activate) {
-            if (event.repeatCount == 0) {
+            if (event.repeatCount == 0 && (wasVisible || !autoHide)) {
                 val down = SystemClock.uptimeMillis()
                 touch(MotionEvent.ACTION_DOWN, cursorY, down)
                 touch(MotionEvent.ACTION_UP, cursorY, down)
@@ -385,8 +488,7 @@ private class RemotePointerSurface(context: Context) : FrameLayout(context) {
         val (dx, dy) = requireNotNull(direction)
         val atTop = dy < 0 && cursorY == 0f
         if (atTop && event.repeatCount == 0 && focusToolbar()) {
-            visible = false
-            invalidate()
+            hidePointer()
             return true
         }
         if (atTop || (dy > 0 && cursorY == height - 1f)) {
@@ -414,5 +516,6 @@ private class RemotePointerSurface(context: Context) : FrameLayout(context) {
         }
     }
 }
+
 
 

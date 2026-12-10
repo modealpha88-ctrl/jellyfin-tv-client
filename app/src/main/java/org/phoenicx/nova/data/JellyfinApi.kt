@@ -61,6 +61,7 @@ class JellyfinApi(private val prefs: Prefs) {
         body: JSONObject? = null,
         baseOverride: String? = null,
         tokenOverride: String? = prefs.token,
+        timeoutSeconds: Long? = null,
     ): String = withContext(Dispatchers.IO) {
         val url = (baseOverride ?: server) + path
         val rb = when {
@@ -75,7 +76,9 @@ class JellyfinApi(private val prefs: Prefs) {
             .header("Accept", "application/json")
             .method(method, if (method == "GET") null else rb)
             .build()
-        http.newCall(req).execute().use { resp ->
+        val request = http.newCall(req)
+        timeoutSeconds?.let { request.timeout().timeout(it, TimeUnit.SECONDS) }
+        request.execute().use { resp ->
             val text = resp.body?.string() ?: ""
             if (!resp.isSuccessful) {
                 val msg = when (resp.code) {
@@ -382,7 +385,7 @@ class JellyfinApi(private val prefs: Prefs) {
     }
 
     internal suspend fun megaPlayEmbedSources(itemId: String): List<MegaPlayEmbedSource> =
-        MegaPlayPlaybackResolver { method, path -> call(method, path) }.embeddedSources(itemId)
+        MegaPlayPlaybackResolver { method, path -> call(method, path, timeoutSeconds = 7) }.embeddedSources(itemId)
 
     suspend fun playbackInfo(itemId: String, startTicks: Long, profile: JSONObject, allowDirect: Boolean, forceDirect: Boolean = false, sel: PlaySelection? = null): PlaybackSource {
         val maxBitrate = if (prefs.maxBitrateMbps > 0) prefs.maxBitrateMbps * 1_000_000 else 200_000_000
@@ -498,6 +501,7 @@ val deviceName: String by lazy {
     fun clean(v: String?) = v?.filter { it in ' '..'~' && it != '"' && it != ',' }?.trim()?.takeIf { it.isNotEmpty() }
     clean(given) ?: clean("${Build.MANUFACTURER} ${Build.MODEL}".takeIf { !Build.MODEL.isNullOrBlank() }) ?: "Android device"
 }
+
 
 
 
