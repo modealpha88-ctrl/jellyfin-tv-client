@@ -7,7 +7,20 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
 
 internal class MegaPlayPlaybackException(message: String) : IOException(message)
-internal data class MegaPlayEmbedSource(val id: String, val name: String, val url: HttpUrl)
+internal data class MegaPlayEmbedSource(
+    val id: String,
+    val name: String,
+    val url: HttpUrl,
+    val resumeParameter: String? = null,
+) {
+    fun urlAt(startTicks: Long): HttpUrl {
+        val parameter = resumeParameter ?: return url
+        val seconds = startTicks.coerceAtLeast(0) / 10_000_000
+        return url.newBuilder()
+            .setQueryParameter(parameter, seconds.takeIf { it > 0 }?.toString() ?: "0")
+            .build()
+    }
+}
 
 // Matches the source discovery and external-ticket flows used by LibraryPlayback.js.
 internal class MegaPlayPlaybackResolver(
@@ -48,7 +61,12 @@ internal class MegaPlayPlaybackResolver(
             if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
                 url.host == "appassets.androidplatform.net"
             ) return@mapNotNull null
-            MegaPlayEmbedSource(id, provider.optString("Name").ifBlank { id }.take(60), url)
+            val resumeParameter = when (id) {
+                "vidora", "vidsrc-sh" -> "startAt"
+                "vidspark" -> "t"
+                else -> (provider.opt("ResumeParameter") as? String)?.takeIf(resumeParameterPattern::matches)
+            }
+            MegaPlayEmbedSource(id, provider.optString("Name").ifBlank { id }.take(60), url, resumeParameter)
         }.distinctBy { it.id }.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
     }
 
@@ -73,9 +91,11 @@ internal class MegaPlayPlaybackResolver(
 
     private companion object {
         val itemIdPattern = Regex("[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+        val resumeParameterPattern = Regex("[a-zA-Z][a-zA-Z0-9_-]{0,31}")
         // These providers need additional lookup, episode mapping, or popup permissions.
         val specialProviders = setOf("jellyfin", "wrestling", "anime", "one-pace", "youtube", "viduki")
     }
 }
+
 
 

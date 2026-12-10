@@ -13,12 +13,13 @@ This matrix describes the installed Jellyfin server plugins found during the ini
 | Jellyframe | Audit required | Chapters, playback, and metadata |
 | JellySeerr | Adapter required if API is exposed | TV-safe request/discovery flow |
 | Media Bar | Web-only / not native | Document unsupported native UI behavior |
-| MegaPlay Web | Native ticket fallback, in-app embed player, and Jellyfin Web option | Check the native ticket and embed paths independently. On TV, choose **MegaPlay embed** on a movie or episode to load a provider advertised for Android. Provider playback and watch-progress sync require device verification. |
+| MegaPlay Web | In-app embeds on TV, plus native and Jellyfin Web options | TV Play opens the preferred Android embed when available. Use **Jellyfin player** from the embed toolbar to switch to the native player. The toolbar and pointer hide while idle. Press Menu or move the pointer to the top and press Up to bring back the toolbar. Provider playback and watch-progress sync require device verification. |
 | MegaPlay YouTube | Adapter required if API is exposed | Discoverable content and external playback |
 | OnePace | Audit required | Library, episodes, and playback |
 | Stremio Add-ons | Adapter required if API is exposed | Catalog and playable stream resolution |
 | Synthetiq Bridge | Audit required | API, metadata, and playback behavior |
 
 Each release must update this file with the tested Jellyfin server version, plugin versions, test date, and pass/fail evidence.
+
 
 

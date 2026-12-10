@@ -108,6 +108,17 @@ class MegaPlayPlaybackResolverTest {
         assertTrue(failure is MegaPlayPlaybackException)
         return failure?.message
     }
+
+    @Test
+    fun usesTheProviderResumeParameterWithoutReplacingOtherQueryValues() = runBlocking {
+        val resolver = MegaPlayPlaybackResolver { _, _ ->
+            """{"Providers":[{"Id":"vidora","Available":true,"Url":"https://first.example/embed?mode=tv&startAt=12"}]}"""
+        }
+        val source = resolver.embeddedSources(displayed).single()
+        assertEquals("https://first.example/embed?mode=tv&startAt=44", source.urlAt(440_000_000L).toString())
+        assertEquals("https://first.example/embed?mode=tv&startAt=0", source.urlAt(0L).toString())
+    }
 }
+
 
 

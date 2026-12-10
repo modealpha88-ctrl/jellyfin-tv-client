@@ -565,7 +565,10 @@ private fun ActionRow(
         val embedItem = if (item.isSeries) nextUp else item
         if (tv && embedItem != null && (embedItem.isEpisode || embedItem.type == "Movie")) {
             NovaButton("MegaPlay embed", compact = true) {
-                org.phoenicx.nova.player.WebPlaybackActivity.start(context, embedItem.id, embed = true)
+                org.phoenicx.nova.player.WebPlaybackActivity.start(
+                    context, embedItem.id, embed = true,
+                    startTicks = if (embedItem.played) 0L else embedItem.playbackPositionTicks,
+                )
             }
         }
         if (!item.isSeries && item.playbackPositionTicks > 0 && !item.played) {
@@ -718,4 +721,5 @@ private fun DownloadButton(item: Item, nextUp: Item?, seasonEpisodes: List<Item>
         }
     }
 }
+
 
