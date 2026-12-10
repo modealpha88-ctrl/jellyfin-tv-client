@@ -253,6 +253,10 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
                 // certain files (Dolby Digital Plus, ...). Like the official Jellyfin app: rebuild the
                 // player once with the app's own decoders preferred and continue at the same spot.
                 val current = item
+                if (source?.isMegaPlayExternal == true) {
+                    error = "MegaPlay external stream could not play (${e.errorCodeName})."
+                    return
+                }
                 // Network dropped / timed out: try the same way again a few times before anything else
                 if (isNetworkError(e) && netRetries < maxRetries) {
                     networkTrouble("${mode.label}: ${e.errorCodeName}")
@@ -273,8 +277,13 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
                     lastErrors += "${mode.label}: ${e.errorCodeName}"
                     load(it.id, pos * 10_000, next)
                 } else {
-                    lastErrors += "${mode.label}: ${e.errorCodeName} ${e.cause?.message?.take(80) ?: ""}"
-                    error = lastErrors.joinToString("\n")
+                    lastErrors += "${mode.label}: ${e.errorCodeName}"
+                    val failedId = loadingId
+                    if (!offline && failedId != null) {
+                        load(failedId, maxOf(pos, lastPos) * 10_000, mode, megaPlayExternal = true)
+                    } else {
+                        error = lastErrors.joinToString("\n")
+                    }
                 }
             }
         })
@@ -358,6 +367,7 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
         itemId: String, startTicks: Long, streamMode: StreamMode = StreamMode.Direct, sel: PlaySelection? = selection,
         /** SyncPlay: load and wait; the group starts together */
         startPaused: Boolean = false,
+        megaPlayExternal: Boolean = false,
     ) {
         // While switching videos, don't save progress (it could land on the wrong episode)
         progressJob?.cancel()
@@ -366,7 +376,7 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
         selection = sel
         loadingId = itemId
         pendingApplied = false
-        if (streamMode == StreamMode.Direct) lastErrors.clear()
+        if (streamMode == StreamMode.Direct && !megaPlayExternal) lastErrors.clear()
         mode = streamMode
         error = null
         finished = false
@@ -382,7 +392,7 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
                 // Ask the server for the item and the stream at the same time (faster start)
                 val itemD = scope.async { api.item(itemId) }
                 val srcD = scope.async {
-                    api.playbackInfo(
+                    if (megaPlayExternal) api.megaPlayExternalSource(itemId) else api.playbackInfo(
                         itemId, startTicks,
                         DeviceProfile.get(progressive = streamMode == StreamMode.Progressive),
                         allowDirect = streamMode == StreamMode.Direct,
@@ -415,7 +425,15 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
                     }
                     .setSubtitleConfigurations(subs)
                     .build()
-                player.setMediaItem(mi, startTicks / 10_000)
+                if (src.isMegaPlayExternal) {
+                    // The ticket authorizes this stream. Do not attach Jellyfin credentials to redirects.
+                    val ticketSource = DefaultMediaSourceFactory(context)
+                        .setDataSourceFactory(OkHttpDataSource.Factory(api.http))
+                        .createMediaSource(mi)
+                    player.setMediaSource(ticketSource, startTicks / 10_000)
+                } else {
+                    player.setMediaItem(mi, startTicks / 10_000)
+                }
                 player.setPlaybackSpeed(speed)
                 player.prepare()
                 player.playWhenReady = !startPaused
@@ -436,6 +454,15 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                if (megaPlayExternal) {
+                    error = (lastErrors + "MegaPlay external playback is unavailable for this item.").joinToString("\n")
+                    return@launch
+                }
+                if (e is org.phoenicx.nova.data.ApiException && e.code in listOf(0, 404, 415)) {
+                    lastErrors += e.message ?: "Jellyfin did not provide a playable stream."
+                    load(itemId, startTicks, streamMode, sel, startPaused, megaPlayExternal = true)
+                    return@launch
+                }
                 // Couldn't reach the server: try again a few times, then show the error
                 if (e is java.io.IOException && netRetries < maxRetries) networkTrouble(e.message ?: "Network error")
                 else error = (lastErrors + (e.message ?: "Couldn't start playback")).joinToString("\n")
@@ -800,3 +827,4 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
         scope.cancel()
     }
 }
+

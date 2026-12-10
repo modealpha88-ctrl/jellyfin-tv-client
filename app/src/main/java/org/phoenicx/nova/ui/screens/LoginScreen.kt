@@ -59,7 +59,7 @@ fun LoginScreen(onLoggedIn: () -> Unit, onCancel: (() -> Unit)? = null) {
     if (onCancel != null) androidx.activity.compose.BackHandler { onCancel() }
     val prefs = NovaApp.instance.prefs
     val scope = rememberCoroutineScope()
-    var server by remember { mutableStateOf(prefs.server) }
+    var server by remember { mutableStateOf(prefs.server.ifBlank { "https://jellyfin.tail10db3f.ts.net" }) }
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
