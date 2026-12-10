@@ -1,0 +1,18 @@
+# Android/Gradle build output
+.gradle/
+build/
+app/build/
+*.iml
+.idea/
+
+# Local signing material and generated release files
+keystore/
+*.jks
+*.keystore
+*.p12
+release.keystore
+release-assets/
+
+# Local machine configuration
+local.properties
+google-services.json
