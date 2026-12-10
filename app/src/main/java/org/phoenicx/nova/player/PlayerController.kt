@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 import org.phoenicx.nova.syncplay.SyncPlay
 import org.phoenicx.nova.NovaApp
 import org.phoenicx.nova.data.Item
+import org.phoenicx.nova.data.MegaPlayPlaybackException
 import org.phoenicx.nova.data.PlaybackSource
 import org.phoenicx.nova.data.PlaySelection
 import org.phoenicx.nova.data.Lang
@@ -456,7 +457,9 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 if (megaPlayExternal) {
-                    error = (lastErrors + "MegaPlay external playback is unavailable for this item.").joinToString("\n")
+                    val message = (e as? MegaPlayPlaybackException)?.message
+                        ?: "Could not start the MegaPlay external stream."
+                    error = (lastErrors + message).joinToString("\n")
                     return@launch
                 }
                 if (e is org.phoenicx.nova.data.ApiException && e.code in listOf(0, 404, 415)) {
@@ -828,5 +831,6 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
         scope.cancel()
     }
 }
+
 
 
