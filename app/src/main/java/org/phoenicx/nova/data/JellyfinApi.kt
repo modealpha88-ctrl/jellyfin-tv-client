@@ -370,10 +370,7 @@ class JellyfinApi(private val prefs: Prefs) {
     // ---------- Playback ----------
 
     suspend fun megaPlayExternalSource(itemId: String): PlaybackSource {
-        val id = Uri.encode(itemId)
-        val response = JSONObject(call("POST", "/MegaPlayWeb/Playback/$id/External"))
-        val ticket = response.optStringOrNull("Ticket")?.takeIf { it.isNotBlank() }
-            ?: throw ApiException("MegaPlay did not provide an external stream")
+        val ticket = MegaPlayTicketResolver { method, path -> call(method, path) }.resolve(itemId)
         return PlaybackSource(
             url = "$server/MegaPlayWeb/Playback/ExternalStream/${Uri.encode(ticket)}",
             mediaSourceId = itemId,
@@ -498,5 +495,6 @@ val deviceName: String by lazy {
     fun clean(v: String?) = v?.filter { it in ' '..'~' && it != '"' && it != ',' }?.trim()?.takeIf { it.isNotEmpty() }
     clean(given) ?: clean("${Build.MANUFACTURER} ${Build.MODEL}".takeIf { !Build.MODEL.isNullOrBlank() }) ?: "Android device"
 }
+
 
 
