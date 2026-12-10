@@ -92,6 +92,7 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
     private var netRetries = 0
     var reconnecting by mutableStateOf(false); private set
     private var currentId: String? = null
+    val webPlaybackItemId: String? get() = if (offline) null else currentId
     private var lastPos = 0L
     private var stallJob: Job? = null
     private val maxRetries = 3
@@ -827,4 +828,5 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
         scope.cancel()
     }
 }
+
 

@@ -53,6 +53,11 @@
             android:resizeableActivity="true"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout" />
 
+        <activity
+            android:name=".player.WebPlaybackActivity"
+            android:exported="false"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout" />
+
         <!-- Offline downloads run as a "data sync" background task with a progress notification -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
@@ -69,3 +74,4 @@
         </service>
     </application>
 </manifest>
+

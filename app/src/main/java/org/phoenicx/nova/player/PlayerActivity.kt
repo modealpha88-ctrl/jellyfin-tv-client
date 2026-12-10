@@ -178,7 +178,13 @@ class PlayerActivity : ComponentActivity() {
             }
             NovaTheme {
                 androidx.compose.foundation.layout.Box {
-                    PlayerScreen(controller, onExit = { finish() }, registerRescue = { rescue = it }, registerMediaKeys = { mediaKeys = it })
+                    PlayerScreen(
+                        controller,
+                        onExit = { finish() },
+                        onOpenWeb = { id -> WebPlaybackActivity.start(this@PlayerActivity, id) },
+                        registerRescue = { rescue = it },
+                        registerMediaKeys = { mediaKeys = it },
+                    )
                     if (!controller.inPip) {
                         org.phoenicx.nova.syncplay.SyncPlaySheet()
                         org.phoenicx.nova.syncplay.SyncPlayNotice(
@@ -336,6 +342,7 @@ private enum class Panel { None, Subtitles, Audio, Speed, Quick, SubSearch }
 private fun PlayerScreen(
     c: PlayerController,
     onExit: () -> Unit,
+    onOpenWeb: (String) -> Unit,
     registerRescue: ((() -> Unit)) -> Unit,
     registerMediaKeys: (((Int, Int) -> Boolean)) -> Unit,
 ) {
@@ -792,6 +799,10 @@ private fun PlayerScreen(
                         NovaButton("Try with transcoding") { c.retryTranscoding() }
                     }
                     NovaButton("Go back") { onExit() }
+                }
+                if (!touch) c.webPlaybackItemId?.let { id ->
+                    Spacer(Modifier.height(12.dp))
+                    NovaButton("Open in Jellyfin Web") { onOpenWeb(id) }
                 }
             }
         }
@@ -1409,3 +1420,4 @@ private fun QuickPanel(c: PlayerController, showInfo: Boolean, onPick: (Panel) -
         }
     }
 }
+
