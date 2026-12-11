@@ -60,6 +60,7 @@ class Navigator(start: Screen) {
 
     /** Search and Favorites remember what was on screen while you open a title and come back */
     var searchQuery = ""
+    var searchMode = "All"
     var searchResults: List<org.phoenicx.nova.data.Item> = emptyList()
     var favFilter = 0
 

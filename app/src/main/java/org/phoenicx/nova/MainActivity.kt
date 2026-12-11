@@ -165,6 +165,10 @@ fun NovaRoot() {
         nav.libraries.value = emptyList()
         nav.torvia.value = null
         nav.libraryPos.clear()
+        nav.gridPos.clear()
+        nav.searchQuery = ""
+        nav.searchMode = "All"
+        nav.searchResults = emptyList()
     }
 
     BackHandler(enabled = nav.stack.size > 1) { nav.back() }

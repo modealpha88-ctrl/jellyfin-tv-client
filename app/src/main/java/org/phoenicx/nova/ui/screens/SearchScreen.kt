@@ -26,16 +26,17 @@ import org.phoenicx.nova.ui.theme.UiScale
 @Composable
 fun SearchScreen(nav: Navigator) {
     var query by remember { mutableStateOf(nav.searchQuery) }
-    var mode by remember { mutableStateOf("All") }
+    var mode by remember { mutableStateOf(nav.searchMode) }
     var sections by remember { mutableStateOf<List<JellyfinApi.DiscoverySection>>(emptyList()) }
     var anime by remember { mutableStateOf<List<org.phoenicx.nova.data.Item>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val requester = remember { FocusRequester() }
     val grid = rememberLazyGridState()
+    val gf = rememberGridFocus(nav, "discovery-search", firstOnOpen = false)
     val fromNav = remember { nav.focusNavOnEnter }
     LaunchedEffect(Unit) {
-        if (!fromNav) { delay(120); runCatching { requester.requestFocus() } }
+        if (!fromNav && gf.target < 0) { delay(120); runCatching { requester.requestFocus() } }
     }
     LaunchedEffect(query) {
         nav.searchQuery = query
@@ -77,7 +78,7 @@ fun SearchScreen(nav: Navigator) {
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             listOf("All", "Movies/TV", "Anime", "Streaming").forEach { tab ->
-                item(key = tab) { NovaButton(tab, primary = mode == tab, compact = true, onClick = { mode = tab }) }
+                item(key = tab) { NovaButton(tab, primary = mode == tab, compact = true, onClick = { mode = tab; nav.searchMode = tab }) }
             }
             item(key = "hub") { NovaButton("Anime Hub", compact = true, onClick = { nav.push(Screen.AnimeHub) }) }
         }
@@ -92,15 +93,21 @@ fun SearchScreen(nav: Navigator) {
                 horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
                 modifier = Modifier.fillMaxSize().wrapRowFocus()
             ) {
+                var offset = 0
                 visible.forEach { section ->
                     item(key = "heading-${section.key}", span = { GridItemSpan(maxLineSpan) }) { SectionTitle(section.title) }
+                    offset++
                     section.items.forEach { media ->
+                        val position = offset++
                         item(key = "${section.key}-${media.id}") {
-                            PosterCard(media, onClick = { nav.push(Screen.Detail(media.id)) }, width = UiScale.posterWidth, showTitle = true)
+                            PosterCard(media, onClick = { nav.push(Screen.Detail(media.id)) }, width = UiScale.posterWidth, showTitle = true, focusRequester = gf.req(position), onFocused = { gf.focused(position) })
                         }
                     }
                 }
             }
+        }
+        GridFocusEffect(gf, !loading && visible.isNotEmpty()) {
+            grid.scrollToItem(it.coerceAtMost(visible.sumOf { section -> section.items.size + 1 } - 1))
         }
     }
 }
