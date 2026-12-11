@@ -524,7 +524,7 @@ class WebPlaybackActivity : ComponentActivity() {
 }
 
 /** Gives a TV remote a visible pointer for links and controls inside embedded web players. */
-private class RemotePointerSurface(context: Context, private val autoHide: Boolean) : FrameLayout(context) {
+internal class RemotePointerSurface(context: Context, private val autoHide: Boolean) : FrameLayout(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val density = resources.displayMetrics.density
     private var cursorX = 0f

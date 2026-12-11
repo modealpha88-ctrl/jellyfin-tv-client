@@ -1,0 +1,83 @@
+package org.phoenicx.nova.player
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.math.BigDecimal
+
+class AnimePlaybackProgressTest {
+    @Test fun silentAndUntrustedPayloadShapesCannotStartProgress() {
+        val tracker = AnimePlaybackProgress(null)
+        val samples = listOf(
+            """{"type":"aniembed:ready"}""", """{"type":"aniembed:error"}""", """{"type":"aniembed:ended"}""",
+            """{"type":"play","currentTime":12}""", """{"type":"aniembed:play","currentTime":"12"}""",
+            """{"type":"aniembed:timeupdate","currentTime":0}""",
+            """{"type":"aniembed:timeupdate","currentTime":86401}""",
+            """{"type":"aniembed:timeupdate","currentTime":1e-100000}""",
+            """{"type":"aniembed:timeupdate","currentTime":12,"duration":11}""",
+            """{"type":"aniembed:timeupdate","currentTime":12,"duration":"unknown"}""",
+            " ".repeat(4097),
+        )
+        for (sample in samples) assertNull(tracker.acceptTrustedMessage(sample, 0))
+        assertNull(tracker.finalUpdate())
+    }
+
+    @Test fun resumeKeepsTheOldPositionUntilManualSeekOrExplicitRestart() {
+        val tracker = AnimePlaybackProgress(BigDecimal("100"))
+        assertNull(tracker.acceptTrustedMessage(event("play", "5"), 0))
+        assertNull(tracker.acceptTrustedMessage(event("timeupdate", "89.9"), 50))
+        assertNull(tracker.finalUpdate())
+        val resumed = requireNotNull(tracker.acceptTrustedMessage(event("timeupdate", "90"), 100))
+        assertEquals(BigDecimal("90"), resumed.positionSeconds)
+        assertTrue(resumed.writeNow)
+        assertNull(tracker.acceptTrustedMessage(event("timeupdate", "2"), 200))
+        assertEquals(BigDecimal("90"), tracker.finalUpdate()?.positionSeconds)
+
+        tracker.allowRestartFromBeginning()
+        assertNull(tracker.finalUpdate())
+        assertEquals(BigDecimal("2"), tracker.acceptTrustedMessage(event("play", "2"), 300)?.positionSeconds)
+    }
+
+    @Test fun queuesFirstPeriodicPauseAndExactlyOneTerminalUpdate() {
+        val tracker = AnimePlaybackProgress(null)
+        val first = requireNotNull(tracker.acceptTrustedMessage(event("play", "12.5"), 0))
+        assertTrue(first.playing)
+        assertTrue(first.writeNow)
+
+        val early = requireNotNull(tracker.acceptTrustedMessage(event("timeupdate", "14"), 14999))
+        assertFalse(early.writeNow)
+        assertEquals(BigDecimal("14"), tracker.finalUpdate()?.positionSeconds)
+
+        val periodic = requireNotNull(tracker.acceptTrustedMessage(event("timeupdate", "16"), 15000))
+        assertTrue(periodic.writeNow)
+
+        val pause = requireNotNull(tracker.acceptTrustedMessage(event("pause", "20"), 16000))
+        assertFalse(pause.playing)
+        assertTrue(pause.writeNow)
+
+        val end = requireNotNull(tracker.acceptTrustedMessage("""{"type":"aniembed:ended"}""", 17000))
+        assertEquals(BigDecimal("20"), end.positionSeconds)
+        assertTrue(end.ended)
+        assertTrue(end.writeNow)
+        assertNull(tracker.finalUpdate())
+        assertNull(tracker.acceptTrustedMessage(event("pause", "21"), 18000))
+        assertNull(tracker.acceptTrustedMessage("""{"type":"aniembed:ended"}""", 18001))
+    }
+
+    @Test fun confirmsPlaybackWithoutReplacingPendingResume() {
+        val tracker = AnimePlaybackProgress(BigDecimal("100"))
+        assertFalse(tracker.hasPlayback)
+        assertTrue(tracker.awaitingResume)
+        assertNull(tracker.acceptTrustedMessage(event("play", "5"), 0))
+        assertTrue(tracker.hasPlayback)
+        assertTrue(tracker.awaitingResume)
+        assertNull(tracker.finalUpdate())
+        assertTrue(requireNotNull(tracker.acceptTrustedMessage(event("timeupdate", "100"), 100)).writeNow)
+        assertFalse(tracker.awaitingResume)
+    }
+
+    private fun event(type: String, position: String) =
+        """{"type":"aniembed:$type","currentTime":$position,"duration":600}"""
+}
