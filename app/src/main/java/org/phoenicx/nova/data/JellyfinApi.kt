@@ -309,6 +309,71 @@ class JellyfinApi(private val prefs: Prefs) {
             "&Recursive=true&IsMissing=false&Limit=$limit&Fields=$fields$imgParams"
     )
 
+
+    // Home catalogs use the signed-in user's Jellyfin permissions and real item IDs.
+    private suspend fun homeItems(types: String, sort: String, limit: Int, extra: String = ""): List<Item> =
+        getItems("/Users/$userId/Items?IncludeItemTypes=$types&Recursive=true&SortBy=$sort&SortOrder=Descending&Limit=$limit&Fields=$fields$imgParams$extra")
+            .filter { it.id.isNotBlank() }.distinctBy { it.id }
+
+    suspend fun homeRecentMovies(): List<Item> = homeItems("Movie", "DateCreated", 24)
+
+    suspend fun homeRecentShows(): List<Item> =
+        getItems("/Users/$userId/Items/Latest?IncludeItemTypes=Episode&GroupItems=true&Limit=24&Fields=$fields$imgParams")
+            .filter { it.id.isNotBlank() }.distinctBy { it.id }
+            .ifEmpty { homeItems("Series", "DateCreated", 24) }
+
+    suspend fun homeTopRated(type: String): List<Item> =
+        homeItems(type, "CommunityRating", 30, "&MinCommunityRating=0.1")
+            .filter { (it.communityRating ?: 0.0) > 0.0 }
+            .sortedByDescending { it.communityRating }.take(10)
+
+    private fun homeDate(offset: Int): String {
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        val calendar = java.util.Calendar.getInstance(utc).apply { add(java.util.Calendar.DAY_OF_YEAR, offset) }
+        return java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply { timeZone = utc }.format(calendar.time)
+    }
+
+    suspend fun homeNewReleases(type: String): List<Item> =
+        homeItems(type, "PremiereDate", 24,
+            "&MinPremiereDate=${homeDate(-30)}T00:00:00Z&MaxPremiereDate=${homeDate(0)}T23:59:59Z")
+
+    suspend fun homeWatchAgain(): List<Item> =
+        homeItems("Movie,Episode", "DatePlayed", 24, "&IsPlayed=true").filter { it.played }
+
+    suspend fun homeTopPicks(): List<Item> {
+        val seeds = homeItems("Movie,Episode,Series", "DatePlayed", 12, "&IsPlayed=true")
+            .map { if (it.isEpisode) it.seriesId ?: it.id else it.id }.distinct().take(4)
+        val results = mutableListOf<Item>()
+        for (seed in seeds) {
+            try {
+                results += similar(seed).filter { !it.played && it.type in setOf("Movie", "Series") }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { /* One failed seed must not hide the other picks. */ }
+        }
+        return results.distinctBy { it.id }.take(24)
+    }
+
+    // Named server collections/playlists are authoritative for curated charts and seasonal rows.
+    suspend fun homeNamedCollection(name: String): List<Item> {
+        val containers = getItems("/Users/$userId/Items?Recursive=true&IncludeItemTypes=BoxSet,Playlist&SearchTerm=${enc(name)}&Limit=50&Fields=$fields")
+        val container = containers.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: return emptyList()
+        val items = if (container.type == "Playlist") {
+            getItems("/Playlists/${container.id}/Items?UserId=$userId&Limit=250&Fields=$fields$imgParams")
+        } else {
+            getItems("/Users/$userId/Items?ParentId=${container.id}&Limit=250&Fields=$fields$imgParams")
+        }
+        return items.filter { it.type in setOf("Movie", "Series", "Episode") }.distinctBy { it.id }
+    }
+
+    suspend fun homeChristmas(): List<Item> =
+        homeNamedCollection("Christmas Movies").ifEmpty {
+            homeItems("Movie", "PremiereDate", 24, "&Tags=Christmas")
+        }
+
+    suspend fun homeLiveChannels(): List<Item> =
+        getItems("/LiveTv/Channels?UserId=$userId&Limit=40&Fields=$fields$imgParams")
+            .filter { it.id.isNotBlank() }.distinctBy { it.id }
+
     suspend fun favorites(types: String = "Movie,Series", limit: Int = 40): List<Item> = getItems(
         "/Users/$userId/Items?Filters=IsFavorite&IncludeItemTypes=$types&Recursive=true&SortBy=SortName&Limit=$limit&Fields=$fields$imgParams"
     )

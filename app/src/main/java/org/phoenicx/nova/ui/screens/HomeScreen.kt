@@ -123,21 +123,42 @@ class HomeState {
             error = null
             val resumeD = async { runCatching { api.resume() }.getOrDefault(emptyList()) }
             val nextD = async { runCatching { api.nextUp() }.getOrDefault(emptyList()) }
-            if (full || featured.isEmpty()) {
+            if (full || featured.isEmpty() || System.currentTimeMillis() - lastRefresh >= 15 * 60 * 1000L) {
                 val featD = async { runCatching { api.featured(12) }.getOrDefault(emptyList()) }
                 val libs = api.libraries()
                 libsCache = libs
-                val video = libs.filter { it.collectionType in setOf("movies", "tvshows", "homevideos", null) }
-                val latestD = video.map { lib -> lib to async { runCatching { api.latest(lib.id) }.getOrDefault(emptyList()) } }
-                val favD = async { runCatching { api.favorites() }.getOrDefault(emptyList()) }
+                // Optional catalogs load independently; unsupported server features cannot break Home.
+                suspend fun safe(block: suspend () -> List<Item>): List<Item> = try {
+                    block().filter { it.id.isNotBlank() }.distinctBy { it.id }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { emptyList() }
+                fun catalog(key: String, title: String, landscape: Boolean = false, play: Boolean = false,
+                            block: suspend () -> List<Item>) = async {
+                    HomeRow(key, title, safe(block), landscape, play)
+                }
+
+                val catalogs = listOf(
+                    catalog("live", "Live TV · Channels", true, true) { api.homeLiveChannels() },
+                    catalog("christmas", "Christmas Movies", true) { api.homeChristmas() },
+                    catalog("recent-tv", "Recently Added TV Shows") { api.homeRecentShows() },
+                    catalog("picks", "Top Picks for You", true) { api.homeTopPicks() },
+                    catalog("top-movies", "Top 10 Movies by Community Rating") { api.homeTopRated("Movie") },
+                    catalog("top-shows", "Top 10 TV Shows by Community Rating") { api.homeTopRated("Series") },
+                    catalog("new-movies", "New Movie Releases", true) { api.homeNewReleases("Movie") },
+                    catalog("recent-movies", "Recently Added Movies") { api.homeRecentMovies() },
+                    catalog("new-episodes", "New Episodes", true, true) { api.homeNewReleases("Episode") },
+                    catalog("imdb250", "IMDb Top 250") { api.homeNamedCollection("IMDb Top 250") },
+                    catalog("watch-again", "Watch Again", true, true) { api.homeWatchAgain() },
+                    catalog("fav", "My Favorites") { api.favorites() },
+                )
+                val extra = libs.filter { it.collectionType !in setOf("movies", "tvshows", "boxsets", "livetv") }
+                    .map { lib -> catalog("latest-${lib.id}", "Recently Added · ${lib.name}") { api.latest(lib.id) } }
 
                 val list = mutableListOf<HomeRow>()
-                list += HomeRow("resume", "Continue Watching", resumeD.await(), landscape = true, playOnClick = true)
-                list += HomeRow("next", "Next Up", nextD.await(), landscape = true, playOnClick = true)
-                latestD.forEach { (lib, d) ->
-                    list += HomeRow("latest-${lib.id}", "Recently Added · ${lib.name}", d.await(), landscape = false, playOnClick = false)
-                }
-                list += HomeRow("fav", "My Favorites", favD.await(), landscape = false, playOnClick = false)
+                list += HomeRow("resume", "Continue Watching", resumeD.await().distinctBy { it.id }, landscape = true, playOnClick = true)
+                list += HomeRow("next", "Next Episode", nextD.await().distinctBy { it.id }, landscape = true, playOnClick = true)
+                catalogs.forEach { list += it.await() }
+                extra.forEach { list += it.await() }
                 featured = featD.await()
                 rows = list.filter { it.items.isNotEmpty() }
                 if (heroIndex >= featured.size) heroIndex = 0
@@ -148,11 +169,11 @@ class HomeState {
                 fun upsert(key: String, title: String, items: List<Item>, pos: Int) {
                     val i = updated.indexOfFirst { it.key == key }
                     if (items.isEmpty()) { if (i >= 0) updated.removeAt(i); return }
-                    val row = HomeRow(key, title, items, landscape = true, playOnClick = true)
+                    val row = HomeRow(key, title, items.distinctBy { it.id }, landscape = true, playOnClick = true)
                     if (i >= 0) updated[i] = row else updated.add(pos.coerceAtMost(updated.size), row)
                 }
                 upsert("resume", "Continue Watching", r, 0)
-                upsert("next", "Next Up", n, if (updated.firstOrNull()?.key == "resume") 1 else 0)
+                upsert("next", "Next Episode", n, if (updated.firstOrNull()?.key == "resume") 1 else 0)
                 rows = updated
             }
             loaded = true
@@ -279,16 +300,7 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
                     state = state.listState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
-                        .onPreviewKeyEvent { e ->
-                            // From the first row, UP always lands cleanly on the banner buttons
-                            if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp && !heroArea && state.focusedRow == 0) {
-                                heroArea = true
-                                state.heroMode = true
-                                goToHero()
-                                true
-                            } else false
-                        },
+                        .weight(1f),
                     contentPadding = PaddingValues(bottom = 120.dp),
                 ) {
                     item(key = "hero") {
@@ -384,6 +396,11 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
                             Spacer(Modifier.height(24.dp))
                         }
                     }
+                    item(key = "home-search") {
+                        Box(Modifier.fillMaxWidth().padding(horizontal = Lay.side, vertical = 12.dp)) {
+                            NovaButton("Search movies and TV", onClick = { nav.push(Screen.Search) })
+                        }
+                    }
                     itemsIndexed(state.rows, key = { _, r -> r.key }) { rowIndex, row ->
                         ContentRow(
                             row = row,
@@ -396,6 +413,21 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
                                 else nav.push(Screen.Detail(item.id))
                             },
                         )
+                    }
+                    if (state.libsCache.isNotEmpty()) {
+                        item(key = "home-libraries") {
+                            Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                                SectionTitle("Libraries", Modifier.padding(start = Lay.side))
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = Lay.side, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    itemsIndexed(state.libsCache, key = { _, lib -> lib.id }) { _, lib ->
+                                        NovaButton(lib.name, onClick = { nav.push(Screen.Lib(lib)) })
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
