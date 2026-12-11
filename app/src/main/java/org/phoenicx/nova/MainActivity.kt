@@ -230,6 +230,8 @@ fun NovaRoot() {
             is Screen.Lib -> LibraryScreen(nav, screen.library)
             Screen.Search -> SearchScreen(nav)
             Screen.AnimeHub -> org.phoenicx.nova.ui.screens.AnimeHubScreen(nav)
+            is Screen.AnimeCatalogDetail -> org.phoenicx.nova.ui.screens.AnimeCatalogDetailScreen(nav, screen.anime)
+            is Screen.RemoteCatalogDetail -> org.phoenicx.nova.ui.screens.RemoteCatalogDetailScreen(nav, screen.entry)
             Screen.Favorites -> FavoritesScreen(nav)
             Screen.Libraries -> org.phoenicx.nova.ui.screens.LibrariesScreen(nav)
             Screen.Settings -> SettingsScreen(nav, onSignOut = {

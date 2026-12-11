@@ -1,24 +1,29 @@
 package org.phoenicx.nova.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.phoenicx.nova.data.Item
-import org.phoenicx.nova.player.Launcher
+import kotlinx.coroutines.supervisorScope
+import org.phoenicx.nova.data.*
 import org.phoenicx.nova.ui.Navigator
 import org.phoenicx.nova.ui.Screen
 import org.phoenicx.nova.ui.components.*
@@ -26,122 +31,344 @@ import org.phoenicx.nova.ui.theme.Lay
 import org.phoenicx.nova.ui.theme.Nova
 import org.phoenicx.nova.ui.theme.NovaType
 import org.phoenicx.nova.ui.theme.UiScale
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private suspend fun <T> hubResult(block: suspend () -> T): Result<T> =
+    try { Result.success(block()) } catch (e: CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
+
+@Composable
+internal fun HubPoster(title: String, poster: String?, subtitle: String? = null,
+    onClick: () -> Unit, focusRequester: androidx.compose.ui.focus.FocusRequester? = null, onFocused: (() -> Unit)? = null) {
+    val w = UiScale.posterWidth.dp
+    FocusSurface(onClick = onClick, modifier = Modifier.width(w).height(w * 1.5f + 60.dp),
+        focusRequester = focusRequester, onFocused = onFocused) {
+        Column(Modifier.fillMaxSize().background(Nova.Surface)) {
+            Box(Modifier.fillMaxWidth().height(w * 1.5f).background(Color.DarkGray), contentAlignment = Alignment.Center) {
+                Text(title.take(36), color = Color.White, modifier = Modifier.padding(8.dp))
+                if (poster != null) AsyncImage(poster, title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
+            Text(title, color = Nova.Text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
+            if (!subtitle.isNullOrBlank()) Text(subtitle, color = Nova.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 6.dp))
+        }
+    }
+}
+@Composable
+internal fun AnimePoster(anime: HubAnime, nav: Navigator,
+    focusRequester: androidx.compose.ui.focus.FocusRequester? = null, onFocused: (() -> Unit)? = null) {
+    val info = listOfNotNull(anime.rank?.let { "#$it" }, anime.episode?.let { "EP ${it.stripTrailingZeros().toPlainString()}" },
+        anime.year, anime.score?.let { String.format(Locale.US, "%.1f", it) }, if (anime.sub) "SUB" else null, if (anime.dub) "DUB" else null)
+    HubPoster(anime.title, anime.poster, info.joinToString(" · "), { nav.push(Screen.AnimeCatalogDetail(anime)) }, focusRequester, onFocused)
+}
+
+private data class HubRail(val key: String, val title: String, val cards: List<HubAnime>, val error: String? = null)
+private val homeCollections = listOf(
+    Triple("trending", "Trending Now", false), Triple("hits", "Top Hits", false), Triple("airing", "Currently Airing", false),
+    Triple("latest", "Latest Episodes", true), Triple("dubbed", "Newly Dubbed", true),
+    Triple("top-today", "Top 10 Today", false), Triple("top-week", "Top 10 This Week", false), Triple("top-month", "Top 10 This Month", false)
+)
+private fun historyOrder(profile: HubProfile): List<Int> = profile.history.sortedByDescending { it.updated }.map { it.series }.distinct()
 
 @Composable
 fun AnimeHubScreen(nav: Navigator) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var tab by remember { mutableStateOf("Home") }
-    var query by remember { mutableStateOf("") }
-    var rows by remember { mutableStateOf<List<Pair<String, List<Item>>>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+    val catalog = remember(api.server, api.userId) { MegaPlayCatalogApi(api) }
+    var tab by rememberSaveable { mutableStateOf("Home") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var genre by rememberSaveable { mutableStateOf("") }
+    var sort by rememberSaveable { mutableStateOf("") }
+    var year by rememberSaveable { mutableStateOf("") }
+    var season by rememberSaveable { mutableStateOf("") }
+    var format by rememberSaveable { mutableStateOf("") }
+    var status by rememberSaveable { mutableStateOf("") }
+    var genres by remember { mutableStateOf(emptyList<String>()) }
+    var page by rememberSaveable { mutableIntStateOf(1) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var rails by remember { mutableStateOf(emptyList<HubRail>()) }
+    var results by remember { mutableStateOf<HubPage?>(null) }
+    var schedule by remember { mutableStateOf(emptyList<HubAiring>()) }
+    var profile by remember { mutableStateOf<HubProfile?>(null) }
+    var busy by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var heroIndex by remember { mutableIntStateOf(0) }
     var paused by remember { mutableStateOf(false) }
-    var refresh by remember { mutableIntStateOf(0) }
-    LaunchedEffect(tab, if (tab == "Search") query else "", refresh) {
-        loading = true; rows = emptyList(); error = null; heroIndex = 0
-        try {
-            rows = when (tab) {
-                "Home" -> coroutineScope {
-                    val recent = async { api.animeCatalog("recent") }
-                    val popular = async { api.animeCatalog("popular") }
-                    val resume = async { api.animeCatalog("resume") }
-                    listOf("Continue Watching" to resume.await(), "Recently Added Anime" to recent.await(), "Top Rated Anime" to popular.await())
-                }
-                "Explore" -> listOf("Explore Anime" to api.animeCatalog("explore"))
-                "Search" -> {
-                    if (query.trim().length < 2) emptyList()
-                    else { delay(350); listOf("Anime Search Results" to api.animeCatalog("search", query.trim())) }
-                }
-                "Schedule" -> listOf("Upcoming library premieres" to api.animeCatalog("schedule"))
-                "My List" -> listOf("Favorite anime" to api.animeCatalog("list"))
-                else -> listOf("Watched anime" to api.animeCatalog("history"))
-            }.filter { it.second.isNotEmpty() }
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { error = e.message ?: "Anime library unavailable" }
-        finally { loading = false }
-    }
-    val featured = if (tab == "Home") rows.flatMap { it.second }.filter { it.type in setOf("Movie", "Series") && it.backdropTag != null }.distinctBy { it.id }.take(6) else emptyList()
-    LaunchedEffect(featured.map { it.id }, paused) {
-        while (!paused && featured.size > 1) {
-            delay(10000)
-            heroIndex = (heroIndex + 1) % featured.size
+    val activeSearch = if (tab == "Search") query else ""
+    LaunchedEffect(tab) {
+        if (tab == "Explore" || tab == "Search") {
+            genres = hubResult { catalog.genres() }.getOrDefault(emptyList())
         }
+    }
+    LaunchedEffect(tab, activeSearch, genre, sort, year, season, format, status, page, refresh) {
+        busy = true; error = null; rails = emptyList(); results = null; schedule = emptyList(); heroIndex = 0
+        try {
+            when (tab) {
+                "Home" -> supervisorScope {
+                    val profileTask = async { hubResult { catalog.profile() } }
+                    // Discovery enforces its own parental-policy denial. Do not substitute other rankings.
+                    val tasks = homeCollections.map { (key, title, episode) ->
+                        async {
+                            val result = hubResult { catalog.discovery(key, episodes = episode) }
+                            HubRail(key, title, result.getOrNull()?.items.orEmpty(), result.exceptionOrNull()?.message)
+                        }
+                    }
+                    val discovered = tasks.map { it.await() }
+                    profile = profileTask.await().getOrNull()
+                    val p = profile
+                    val resume = if (p != null) {
+                        val excluded = p.entries.filter { it.status in setOf("Completed", "Dropped") }.map { it.series }.toSet()
+                        val ids = (p.history.filter { it.started || it.watched }.sortedByDescending { it.updated }.map { it.series } +
+                            p.entries.filter { it.status in setOf("Watching", "Rewatching") }.map { it.series })
+                            .distinct().filterNot { it in excluded }.take(16)
+                        hubResult { catalog.cards(ids) }.getOrDefault(emptyList())
+                    } else emptyList()
+                    rails = listOf(HubRail("resume", "Continue Watching", resume)) + discovered
+                }
+                "Explore", "Search" -> {
+                    if (tab == "Search" && query.trim().length < 2) return@LaunchedEffect
+                    results = catalog.search(activeSearch.trim().take(150), page, HubFilters(genre, year, season, format, status, sort))
+                }
+                "Schedule" -> {
+                    schedule = catalog.schedule()
+                    profile = hubResult { catalog.profile() }.getOrNull()
+                }
+                else -> {
+                    val p = catalog.profile(); profile = p
+                    val ids = if (tab == "History") historyOrder(p) else p.entries.map { it.series }
+                    val slice = ids.drop((page - 1) * 48).take(48)
+                    val cards = catalog.cards(slice)
+                    val ordered = slice.mapNotNull { id ->
+                        cards.firstOrNull { it.seriesId == id }?.let { anime ->
+                            if (tab == "History") anime.copy(episode = p.history.filter { it.series == id }.maxByOrNull { it.updated }?.episode)
+                            else anime.copy(status = p.entries.firstOrNull { it.series == id }?.status)
+                        }
+                    }
+                    results = HubPage(ordered, ids.size > page * 48)
+                }
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { error = e.message ?: "Anime Hub unavailable" }
+        finally { busy = false }
+    }
+    val featured = rails.filter { it.key in setOf("trending", "hits", "airing") }.flatMap { it.cards.take(12) }
+        .filter { it.backdrop != null }.distinctBy { it.aniId?.toString() ?: it.key }.sortedByDescending { it.seriesId != null }.take(6)
+    LaunchedEffect(featured.map { it.key }, paused) {
+        heroIndex = 0
+        while (!paused && featured.size > 1) { delay(10000); heroIndex = (heroIndex + 1) % featured.size }
     }
     Column(Modifier.fillMaxSize()) {
         TopNav(nav, Screen.AnimeHub)
         SectionTitle("Anime Hub", Modifier.padding(horizontal = Lay.side, vertical = 8.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = Lay.side, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(listOf("Home", "Explore", "Search", "Schedule", "My List", "History")) { name ->
-                NovaButton(name, primary = tab == name, compact = true, onClick = { tab = name })
+                NovaButton(name, primary = tab == name, compact = true, onClick = { tab = name; page = 1 })
             }
             item { NovaButton("Refresh", compact = true, onClick = { refresh++ }) }
         }
-        if (tab == "Search") {
-            NovaTextField(query, { query = it }, label = "", placeholder = "Search anime…",
+        if (tab in setOf("Search", "Explore")) {
+            if (tab == "Search") NovaTextField(query, { query = it; page = 1 }, label = "", placeholder = "Search anime…",
                 modifier = Modifier.fillMaxWidth().padding(horizontal = Lay.side))
+            LazyRow(contentPadding = PaddingValues(horizontal = Lay.side, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { NovaButton(if (genre.isBlank()) "All genres" else genre, onClick = { genre = ""; page = 1 }) }
+                items(genres) { g -> NovaButton(g, primary = genre == g, compact = true, onClick = { genre = g; page = 1 }) }
+            }
+            LazyRow(contentPadding = PaddingValues(horizontal = Lay.side, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(listOf("" to "Relevance", "title" to "Title", "year" to "Year", "score" to "Score")) { (value, label) ->
+                    NovaButton(label, primary = sort == value, compact = true, onClick = { sort = value; page = 1 })
+                }
+                item { NovaButton("Year: ${year.ifBlank { "Any" }}", compact = true, onClick = {
+                    val choices = listOf("", java.util.Calendar.getInstance().get(java.util.Calendar.YEAR).toString(),
+                        (java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) - 1).toString())
+                    year = choices[(choices.indexOf(year).coerceAtLeast(0) + 1) % choices.size]; page = 1
+                }) }
+                item { NovaButton("Season: ${season.ifBlank { "Any" }}", compact = true, onClick = {
+                    val values = listOf("", "winter", "spring", "summer", "fall"); season = values[(values.indexOf(season).coerceAtLeast(0) + 1) % values.size]; page = 1
+                }) }
+            }
         }
         when {
-            loading -> SkeletonGrid()
-            error != null -> CenterMessage("Anime Hub unavailable", error)
-            rows.isEmpty() -> CenterMessage("No anime found", when (tab) {
-                "Schedule" -> "No upcoming premieres recorded in your Jellyfin libraries"
-                "My List" -> "Favorite anime in Jellyfin to add it here"
-                "History" -> "Watched anime will appear here"
-                "Search" -> "Enter an anime title"
-                else -> "Anime Hub uses server-registered anime libraries and anime metadata"
-            })
-            else -> LazyColumn(
-                contentPadding = PaddingValues(start = Lay.side, end = Lay.side, top = 10.dp, bottom = 60.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp), modifier = Modifier.fillMaxSize()
-            ) {
+            busy -> SkeletonGrid()
+            error != null -> CenterMessage("Anime Hub unavailable", error) { NovaButton("Retry", onClick = { refresh++ }) }
+            tab == "Home" -> LazyColumn(contentPadding = PaddingValues(start = Lay.side, end = Lay.side, bottom = 60.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp), modifier = Modifier.fillMaxSize()) {
                 val hero = featured.getOrNull(heroIndex)
-                if (hero != null) item(key = "featured") {
+                if (hero != null) item(key = "hero") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AsyncImage(api.backdrop(hero), hero.name, contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxWidth().height(if (Lay.phone) 190.dp else 300.dp))
-                        Text(hero.name, style = NovaType.Title, color = Nova.Text)
-                        Text(hero.overview, color = Nova.TextDim, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        AsyncImage(hero.backdrop, hero.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(if (Lay.phone) 190.dp else 300.dp))
+                        Text(hero.title, style = NovaType.Title, color = Nova.Text)
+                        Text(hero.overview.orEmpty(), color = Nova.TextDim, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            item { NovaButton("Watch now", primary = true, onClick = { Launcher.play(context, scope, hero) }) }
-                            item { NovaButton("Details", onClick = { nav.push(Screen.Detail(hero.id)) }) }
-                            item {
-                                var favorite by remember(hero.id) { mutableStateOf(hero.isFavorite) }
-                                NovaButton(if (favorite) "Remove from List" else "Add to List", onClick = {
-                                    scope.launch {
-                                        try { api.setFavorite(hero.id, !favorite); favorite = !favorite }
-                                        catch (e: CancellationException) { throw e }
-                                        catch (_: Exception) { android.widget.Toast.makeText(context, "Could not update favorites", android.widget.Toast.LENGTH_SHORT).show() }
-                                    }
-                                })
-                            }
+                            item { NovaButton("Details", primary = true, onClick = { nav.push(Screen.AnimeCatalogDetail(hero)) }) }
                             item { NovaButton("Previous", onClick = { heroIndex = (heroIndex - 1 + featured.size) % featured.size }) }
                             item { NovaButton("Next", onClick = { heroIndex = (heroIndex + 1) % featured.size }) }
                             item { NovaButton(if (paused) "Resume slides" else "Pause slides", onClick = { paused = !paused }) }
                         }
                     }
                 }
-                rows.forEach { (title, media) ->
-                    item(key = title) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SectionTitle(title)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
-                                items(media, key = { it.id }) { entry ->
-                                    Column {
-                                        if (title == "Continue Watching") {
-                                            LandscapeCard(entry, onClick = { Launcher.play(context, scope, entry) }, width = UiScale.landscapeWidth)
-                                        } else {
-                                            PosterCard(entry, onClick = { nav.push(Screen.Detail(entry.id)) }, width = UiScale.posterWidth, showTitle = true)
-                                        }
-                                        if (tab == "Schedule") Text(entry.premiereDate?.take(10).orEmpty(), color = Nova.TextDim)
+                items(rails.filter { it.cards.isNotEmpty() || it.error != null }, key = { it.key }) { rail ->
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionTitle(rail.title)
+                        if (rail.error != null) Text(rail.error, color = Nova.TextDim)
+                        else LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+                            items(rail.cards.distinctBy { "${it.key}:${it.episode}" }, key = { "${it.key}:${it.episode}" }) { anime -> AnimePoster(anime, nav) }
+                        }
+                    }
+                }
+                if (rails.none { it.cards.isNotEmpty() || it.error != null }) item { Text("No catalog entries available", color = Nova.TextDim) }
+            }
+            tab == "Schedule" -> {
+                var followingOnly by remember { mutableStateOf(false) }
+                val day = SimpleDateFormat("EEE, d MMM", Locale.getDefault())
+                val time = SimpleDateFormat("HH:mm", Locale.getDefault())
+                val entries = schedule.filter { !followingOnly || profile?.following?.contains(it.aniId) == true }
+                    .groupBy { day.format(Date(it.airingAt * 1000L)) }
+                LazyColumn(contentPadding = PaddingValues(start = Lay.side, end = Lay.side, bottom = 60.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize()) {
+                    item { NovaButton(if (followingOnly) "Following only" else "All anime", onClick = { followingOnly = !followingOnly }) }
+                    entries.forEach { (date, airing) ->
+                        item(key = date) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SectionTitle(date)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    items(airing, key = { "${it.aniId}:${it.episode}" }) { e ->
+                                        HubPoster(e.title, e.poster, "EP ${e.episode} · ${time.format(Date(e.airingAt * 1000L))}",
+                                            { nav.push(Screen.AnimeCatalogDetail(HubAnime(null, e.aniId, e.title, e.poster))) })
                                     }
                                 }
                             }
                         }
                     }
+                    if (entries.isEmpty()) item { Text("No scheduled episodes in this view", color = Nova.TextDim) }
                 }
             }
+            else -> {
+                val p = results
+                if (p == null || p.items.isEmpty()) CenterMessage("No titles", if (tab == "Search") "Enter at least two characters" else "Nothing available for this selection") {
+                    if (page > 1) NovaButton("Previous page", onClick = { page-- })
+                }
+                else Column(Modifier.fillMaxSize()) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = Lay.side), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (page > 1) NovaButton("Previous", onClick = { page-- })
+                        Text("Page $page" + if (!p.complete) " · Index updating" else "", color = Nova.TextDim)
+                        if (p.hasNext) NovaButton("Next", onClick = { page++ })
+                    }
+                    LazyVerticalGrid(columns = GridCells.Adaptive(UiScale.posterWidth.dp),
+                        contentPadding = PaddingValues(start = Lay.side, end = Lay.side, top = 10.dp, bottom = 60.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier.fillMaxSize().wrapRowFocus()) {
+                        items(p.items.distinctBy { it.key }, key = { it.key }) { anime -> AnimePoster(anime, nav) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AnimeCatalogDetailScreen(nav: Navigator, input: HubAnime) {
+    val catalog = remember(api.server, api.userId) { MegaPlayCatalogApi(api) }
+    val scope = rememberCoroutineScope()
+    var detail by remember { mutableStateOf<HubDetail?>(null) }
+    var profile by remember { mutableStateOf<HubProfile?>(null) }
+    var busy by remember { mutableStateOf(true) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var profileError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(input.key) {
+        busy = true
+        try {
+            val resolved = catalog.match(input)
+            detail = resolved.seriesId?.let { catalog.detail(it) }
+            val result = hubResult { catalog.profile() }
+            profile = result.getOrNull(); profileError = result.exceptionOrNull()?.message
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { error = e.message }
+        finally { busy = false }
+    }
+    val anime = detail?.show ?: input
+    val id = anime.seriesId
+    val entry = profile?.entries?.firstOrNull { it.series == id }
+    fun update(status: String, favorite: Boolean) {
+        if (id == null || profile == null || saving) return
+        saving = true
+        scope.launch {
+            try { catalog.saveList(HubListEntry(id, status, favorite, entry?.rating)); profile = catalog.profile(); profileError = null }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { profileError = e.message }
+            finally { saving = false }
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        TopNav(nav, Screen.AnimeHub)
+        LazyColumn(contentPadding = PaddingValues(start = Lay.side, end = Lay.side, bottom = 60.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxSize()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AsyncImage(anime.backdrop ?: anime.poster, anime.title, contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxWidth().height(if (Lay.phone) 200.dp else 300.dp))
+                    Text(anime.title, style = NovaType.Title, color = Nova.Text)
+                    Text(listOfNotNull(anime.year, anime.status, anime.score?.let { String.format(Locale.US, "%.1f / 10", it) }).joinToString(" · "), color = Nova.TextDim)
+                    Text(anime.genres.joinToString(" · "), color = Nova.TextDim)
+                    Text(anime.overview.orEmpty(), color = Nova.Text)
+                    if (busy) Text("Loading episodes and profile…", color = Nova.TextDim)
+                    if (error != null) Text(error.orEmpty(), color = Nova.TextDim)
+                    if (profileError != null) Text(profileError.orEmpty(), color = Nova.TextDim)
+                    if (profile != null && id != null) {
+                        SectionTitle("My List")
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(listOf("", "Watching", "Completed", "Plan to Watch", "On Hold", "Dropped", "Rewatching")) { s ->
+                                NovaButton(s.ifBlank { "Remove status" }, primary = (entry?.status ?: "") == s,
+                                    compact = true, onClick = { update(s, entry?.favorite ?: false) })
+                            }
+                            item { NovaButton(if (entry?.favorite == true) "Remove favorite" else "Favorite",
+                                onClick = { update(entry?.status.orEmpty(), entry?.favorite != true) }) }
+                        }
+                        if (saving) Text("Saving…", color = Nova.TextDim)
+                    }
+                    Text("Catalog information only. Open an existing registered Jellyfin item to play. A supported catalog playback handoff is not available on this server build.", color = Nova.TextDim)
+                    NovaButton("Find in library", onClick = { nav.searchQuery = anime.title; nav.searchMode = "Movies/TV"; nav.push(Screen.Search) })
+                }
+            }
+            val eps = detail?.episodes.orEmpty()
+            if (eps.isNotEmpty()) item { SectionTitle("Episodes") }
+            items(eps, key = { it.number.stripTrailingZeros().toPlainString() }) { ep ->
+                val mark = profile?.history?.firstOrNull { it.series == id && it.episode.compareTo(ep.number) == 0 }
+                Column(Modifier.fillMaxWidth().background(Nova.Surface).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Episode ${ep.number.stripTrailingZeros().toPlainString()} · ${ep.title}", color = Nova.Text)
+                    Text(listOfNotNull(if (ep.sub) "SUB" else null, if (ep.dub) "DUB" else null,
+                        if (mark?.watched == true) "Watched" else mark?.position?.let { "Resume ${it.toInt()}s" }).joinToString(" · "), color = Nova.TextDim)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun RemoteCatalogDetailScreen(nav: Navigator, entry: HubRemote) {
+    val scope = rememberCoroutineScope()
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        TopNav(nav, Screen.Search)
+        Column(Modifier.padding(Lay.side), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            AsyncImage(entry.poster, entry.title, contentScale = ContentScale.Fit, modifier = Modifier.height(220.dp).fillMaxWidth())
+            Text(entry.title, style = NovaType.Title, color = Nova.Text)
+            Text(listOfNotNull(entry.year, entry.kind, entry.source).joinToString(" · "), color = Nova.TextDim)
+            if (!entry.itemId.isNullOrBlank()) NovaButton(if (busy) "Checking library…" else "Open registered item", primary = true, onClick = {
+                if (!busy) {
+                    busy = true
+                    scope.launch {
+                        try {
+                            val item = api.item(entry.itemId)
+                            if (item.id.isNotBlank() && item.type in setOf("Movie", "Series", "Episode")) nav.push(Screen.Detail(item.id))
+                            else error = "No accessible registered item"
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { error = e.message }
+                        finally { busy = false }
+                    }
+                }
+            }) else Text("Not linked to a registered Jellyfin item. Catalog details only.", color = Nova.TextDim)
+            if (error != null) Text(error.orEmpty(), color = Nova.TextDim)
         }
     }
 }

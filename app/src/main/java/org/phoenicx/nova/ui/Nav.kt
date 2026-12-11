@@ -12,6 +12,8 @@ sealed class Screen {
     data class Lib(val library: Library) : Screen()
     data object Search : Screen()
     data object AnimeHub : Screen()
+    data class AnimeCatalogDetail(val anime: org.phoenicx.nova.data.HubAnime) : Screen()
+    data class RemoteCatalogDetail(val entry: org.phoenicx.nova.data.HubRemote) : Screen()
     data object Favorites : Screen()
     /** Phones: all libraries on one page */
     data object Libraries : Screen()
