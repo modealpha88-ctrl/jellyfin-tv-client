@@ -47,7 +47,7 @@ fun SearchScreen(nav: Navigator) {
         try {
             coroutineScope {
                 val regular = async { api.discoverySearch(query.trim()) }
-                val animation = kotlinx.coroutines.async {
+                val animation = async {
                     try { api.animeCatalog("search", query.trim()) }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { emptyList() }
