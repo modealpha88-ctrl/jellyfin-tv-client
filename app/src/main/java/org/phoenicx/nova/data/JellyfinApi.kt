@@ -4,6 +4,8 @@ import android.net.Uri
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -480,6 +482,82 @@ class JellyfinApi(private val prefs: Prefs) {
     suspend fun search(term: String): List<Item> = getItems(
         "/Users/$userId/Items?SearchTerm=${enc(term)}&Recursive=true&IncludeItemTypes=Movie,Series,Episode&Limit=60&Fields=$fields$imgParams"
     )
+
+
+    // Native discovery uses registered Jellyfin items. Plugin-only entries require
+    // the corresponding server plugin API contract and are not fabricated here.
+    data class DiscoverySection(val key: String, val title: String, val items: List<Item>)
+
+    private suspend fun optionalDiscovery(block: suspend () -> List<Item>): List<Item> = try {
+        block().filter { it.id.isNotBlank() }.distinctBy { it.id }
+    } catch (e: CancellationException) { throw e }
+    catch (_: Exception) { emptyList() }
+
+    private fun discoveryKey(item: Item): String =
+        item.imdbId?.takeIf { item.type != "Episode" }?.let { "${item.type}:imdb:$it" }
+            ?: item.tmdbId?.takeIf { item.type != "Episode" }?.let { "${item.type}:tmdb:$it" }
+            ?: item.id
+
+    private fun animeLibrary(lib: Library): Boolean =
+        listOf("anime", "one pace", "onepace").any { lib.name.contains(it, ignoreCase = true) }
+
+    private fun streamingLibrary(lib: Library): Boolean =
+        listOf("vidspark", "vidsrc", "megaplay", "streaming", "synthetiq", "stremio", "buzzplay")
+            .any { lib.name.contains(it, ignoreCase = true) }
+
+    private suspend fun discoveryItems(types: String, sort: String, limit: Int, extra: String = "", ascending: Boolean = false): List<Item> =
+        getItems("/Users/$userId/Items?Recursive=true&IncludeItemTypes=$types&SortBy=$sort&SortOrder=${if (ascending) "Ascending" else "Descending"}&Limit=$limit&Fields=$fields,ProviderIds$imgParams$extra")
+
+    suspend fun discoverySearch(term: String): List<DiscoverySection> = coroutineScope {
+        val query = "&SearchTerm=${enc(term)}"
+        val main = async { discoveryItems("Movie,Series,Episode", "SortName", 120, query, true) }
+        val libraries = try { libraries() } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        val remote = libraries.filter(::streamingLibrary).map { lib ->
+            async {
+                DiscoverySection("source-${lib.id}", lib.name,
+                    optionalDiscovery { discoveryItems("Movie,Series", "SortName", 60, "$query&ParentId=${enc(lib.id)}", true) }
+                        .distinctBy(::discoveryKey))
+            }
+        }
+        val all = main.await().filter { it.id.isNotBlank() }.distinctBy(::discoveryKey)
+        val localSections = listOf("Movie" to "Movies", "Series" to "TV Shows", "Episode" to "Episodes")
+            .map { (type, title) -> DiscoverySection(type, title, all.filter { it.type == type }) }
+        (localSections + remote.map { it.await() }).filter { it.items.isNotEmpty() }
+    }
+
+    suspend fun animeCatalog(mode: String, term: String = ""): List<Item> = coroutineScope {
+        val libraries = libraries().filter(::animeLibrary)
+        val types = if (mode in setOf("resume", "history", "schedule")) "Movie,Series,Episode" else "Movie,Series"
+        val sort = when (mode) {
+            "popular" -> "CommunityRating"
+            "history", "resume" -> "DatePlayed"
+            "schedule" -> "PremiereDate"
+            "explore", "search", "list" -> "SortName"
+            else -> "DateCreated"
+        }
+        val filters = when (mode) {
+            "history" -> "&IsPlayed=true"
+            "resume" -> "&IsResumable=true"
+            "list" -> "&IsFavorite=true"
+            "schedule" -> "&MinPremiereDate=${homeDate(0)}T00:00:00Z"
+            "search" -> "&SearchTerm=${enc(term)}"
+            else -> ""
+        }
+        val ascending = mode in setOf("schedule", "explore", "search", "list")
+        val targets = libraries.map { "&ParentId=${enc(it.id)}" } + listOf("&Tags=anime", "&Genres=Anime")
+        val all = targets.map { target ->
+            async { optionalDiscovery { discoveryItems(types, sort, 48, filters + target, ascending) } }
+        }.flatMap { it.await() }.distinctBy(::discoveryKey)
+        val filtered = when (mode) {
+            "resume" -> all.filter { !it.played && it.playbackPositionTicks > 0 }
+            "history" -> all.filter { it.played }
+            "list" -> all.filter { it.isFavorite }
+            "schedule" -> all.filter { (it.premiereDate ?: "").take(10) >= homeDate(0) }.sortedBy { it.premiereDate }
+            "popular" -> all.filter { (it.communityRating ?: 0.0) > 0.0 }.sortedByDescending { it.communityRating }
+            else -> all
+        }
+        filtered.take(120)
+    }
 
     suspend fun setFavorite(id: String, fav: Boolean) {
         call(if (fav) "POST" else "DELETE", "/Users/$userId/FavoriteItems/$id")

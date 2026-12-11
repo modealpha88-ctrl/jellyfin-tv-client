@@ -11,6 +11,7 @@ sealed class Screen {
     data object Home : Screen()
     data class Lib(val library: Library) : Screen()
     data object Search : Screen()
+    data object AnimeHub : Screen()
     data object Favorites : Screen()
     /** Phones: all libraries on one page */
     data object Libraries : Screen()

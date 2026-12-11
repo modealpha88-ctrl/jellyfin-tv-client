@@ -23,3 +23,7 @@ Each release must update this file with the tested Jellyfin server version, plug
 
 
 
+
+## Native discovery follow-up
+
+Adds registered-library Anime Hub and grouped search. Anime is discovered through named anime libraries or Anime metadata. My List uses Jellyfin favorites; History and Continue Watching use Jellyfin user data; Schedule shows library premiere dates, not a live provider schedule. Streaming rows use explicitly named registered streaming libraries. MegaPlayWeb's web-only catalog, watchlist, provider search and schedule endpoints still require a verified server contract. No new provider resolver or playback changes. Device and live server validation pending.

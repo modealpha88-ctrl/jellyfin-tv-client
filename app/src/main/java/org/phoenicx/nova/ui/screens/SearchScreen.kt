@@ -1,97 +1,106 @@
 package org.phoenicx.nova.ui.screens
 
-import org.phoenicx.nova.ui.components.wrapRowFocus
-
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import org.phoenicx.nova.data.Item
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import org.phoenicx.nova.data.JellyfinApi
 import org.phoenicx.nova.ui.Navigator
 import org.phoenicx.nova.ui.Screen
-import org.phoenicx.nova.ui.components.CenterMessage
-import org.phoenicx.nova.ui.components.NovaLoader
-import org.phoenicx.nova.ui.components.NovaTextField
-import org.phoenicx.nova.ui.components.PosterCard
-import org.phoenicx.nova.ui.components.TopNav
-import org.phoenicx.nova.ui.components.api
+import org.phoenicx.nova.ui.components.*
 import org.phoenicx.nova.ui.theme.Lay
 import org.phoenicx.nova.ui.theme.UiScale
 
 @Composable
 fun SearchScreen(nav: Navigator) {
     var query by remember { mutableStateOf(nav.searchQuery) }
-    var results by remember { mutableStateOf(nav.searchResults) }
-    var searched by remember { mutableStateOf(nav.searchQuery) }
+    var mode by remember { mutableStateOf("All") }
+    var sections by remember { mutableStateOf<List<JellyfinApi.DiscoverySection>>(emptyList()) }
+    var anime by remember { mutableStateOf<List<org.phoenicx.nova.data.Item>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
-    val fieldRequester = remember { FocusRequester() }
-    val gf = org.phoenicx.nova.ui.components.rememberGridFocus(nav, "search", firstOnOpen = false)
-    val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
-
+    var error by remember { mutableStateOf<String?>(null) }
+    val requester = remember { FocusRequester() }
+    val grid = rememberLazyGridState()
     val fromNav = remember { nav.focusNavOnEnter }
-    // Opened fresh: the search box. Back from a title: that result (see GridFocusEffect below).
-    LaunchedEffect(Unit) { if (!fromNav && gf.target < 0) { delay(120); runCatching { fieldRequester.requestFocus() } } }
+    LaunchedEffect(Unit) {
+        if (!fromNav) { delay(120); runCatching { requester.requestFocus() } }
+    }
     LaunchedEffect(query) {
         nav.searchQuery = query
-        if (query == searched && results.isNotEmpty()) return@LaunchedEffect   // already showing these
-        if (query.trim().length < 2) { results = emptyList(); nav.searchResults = emptyList(); return@LaunchedEffect }
-        delay(450)
-        loading = true
-        results = runCatching { api.search(query.trim()) }.getOrDefault(emptyList())
-        nav.searchResults = results
-        searched = query
-        loading = false
+        sections = emptyList(); anime = emptyList(); error = null
+        loading = query.trim().length >= 2
+        if (!loading) return@LaunchedEffect
+        delay(350)
+        try {
+            coroutineScope {
+                val regular = async { api.discoverySearch(query.trim()) }
+                val animation = kotlinx.coroutines.async {
+                    try { api.animeCatalog("search", query.trim()) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { emptyList() }
+                }
+                sections = regular.await()
+                anime = animation.await()
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { error = e.message ?: "Search failed" }
+        finally { loading = false }
     }
-
+    val animeIds = anime.map { it.id }.toSet()
+    val visible = when (mode) {
+        "Anime" -> listOf(JellyfinApi.DiscoverySection("anime", "Anime", anime))
+        "Movies/TV" -> sections.filter { it.key != "Episode" }
+        "Streaming" -> sections.filter { it.key.startsWith("source-") }
+        else -> sections.map { section ->
+            if (section.key.startsWith("source-")) section else section.copy(items = section.items.filterNot { it.id in animeIds })
+        } + JellyfinApi.DiscoverySection("anime", "Anime", anime)
+    }.filter { it.items.isNotEmpty() }
     Column(Modifier.fillMaxSize()) {
         TopNav(nav, Screen.Search)
-        NovaTextField(
-            query, { query = it }, label = "",
-            placeholder = "Search movies, shows, episodes…",
-            icon = Icons.Outlined.Search,
-            imeAction = ImeAction.Search,
-            focusRequester = fieldRequester,
-            modifier = Modifier.padding(horizontal = Lay.side).then(if (Lay.phone) Modifier.fillMaxWidth() else Modifier.width(620.dp)),
-        )
+        NovaTextField(query, { query = it }, label = "", placeholder = "Search movies, TV and anime…",
+            icon = Icons.Outlined.Search, imeAction = ImeAction.Search, focusRequester = requester,
+            modifier = Modifier.padding(horizontal = Lay.side).then(if (Lay.phone) Modifier.fillMaxWidth() else Modifier.width(620.dp)))
+        androidx.compose.foundation.lazy.LazyRow(
+            contentPadding = PaddingValues(horizontal = Lay.side, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("All", "Movies/TV", "Anime", "Streaming").forEach { tab ->
+                item(key = tab) { NovaButton(tab, primary = mode == tab, compact = true, onClick = { mode = tab }) }
+            }
+            item(key = "hub") { NovaButton("Anime Hub", compact = true, onClick = { nav.push(Screen.AnimeHub) }) }
+        }
         when {
-            loading && results.isEmpty() -> org.phoenicx.nova.ui.components.SkeletonGrid()
-            query.trim().length >= 2 && results.isEmpty() && !loading -> CenterMessage("No results", "Try a different title")
-            results.isEmpty() -> CenterMessage("Find something to watch", "Start typing a title, actor or genre")
+            loading && visible.isEmpty() -> SkeletonGrid()
+            error != null && visible.isEmpty() -> CenterMessage("Search unavailable", error)
+            query.trim().length < 2 -> CenterMessage("Find something to watch", "Search your server libraries")
+            visible.isEmpty() -> CenterMessage("No results", if (mode == "Streaming") "No matching titles in registered streaming libraries" else "Try a different title")
             else -> LazyVerticalGrid(
-                state = grid,
-                columns = GridCells.Adaptive(UiScale.posterWidth.dp),
-                contentPadding = PaddingValues(start = Lay.side, end = Lay.side, top = 24.dp, bottom = 60.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (Lay.phone) 12.dp else 20.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp),
-                modifier = Modifier.fillMaxSize().wrapRowFocus(),
+                state = grid, columns = GridCells.Adaptive(UiScale.posterWidth.dp),
+                contentPadding = PaddingValues(start = Lay.side, end = Lay.side, top = 12.dp, bottom = 60.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
+                modifier = Modifier.fillMaxSize().wrapRowFocus()
             ) {
-                items(results.size, key = { results[it].id }) { i ->
-                    val item = results[i]
-                    PosterCard(item, onClick = { nav.push(Screen.Detail(item.id)) }, width = UiScale.posterWidth, showTitle = true,
-                        focusRequester = gf.req(i), onFocused = { gf.focused(i) })
+                visible.forEach { section ->
+                    item(key = "heading-${section.key}", span = { GridItemSpan(maxLineSpan) }) { SectionTitle(section.title) }
+                    section.items.forEach { media ->
+                        item(key = "${section.key}-${media.id}") {
+                            PosterCard(media, onClick = { nav.push(Screen.Detail(media.id)) }, width = UiScale.posterWidth, showTitle = true)
+                        }
+                    }
                 }
             }
         }
-        org.phoenicx.nova.ui.components.GridFocusEffect(gf, results.isNotEmpty()) { grid.scrollToItem(it.coerceAtMost(results.size - 1)) }
     }
 }

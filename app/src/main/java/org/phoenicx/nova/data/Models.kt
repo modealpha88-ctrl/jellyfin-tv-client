@@ -169,6 +169,8 @@ data class Item(
     val extraType: String? = null,
     /** Trailers on the web (YouTube links) */
     val remoteTrailers: List<String> = emptyList(),
+    val imdbId: String? = null,
+    val tmdbId: String? = null,
 ) {
     val isSeries get() = type == "Series"
     val isEpisode get() = type == "Episode"
@@ -301,6 +303,8 @@ data class Item(
                 locations = o.optJSONArray("ProductionLocations").toStringList(),
                 mediaSources = sources,
                 extraType = o.optStringOrNull("ExtraType"),
+                imdbId = o.optJSONObject("ProviderIds")?.optStringOrNull("Imdb"),
+                tmdbId = o.optJSONObject("ProviderIds")?.optStringOrNull("Tmdb"),
                 remoteTrailers = o.optJSONArray("RemoteTrailers")?.let { arr ->
                     (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("Url")?.takeIf { u -> u.startsWith("http") } }
                 } ?: emptyList(),

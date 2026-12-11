@@ -402,8 +402,9 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
                     for (rowIndex in 0..state.rows.size) {
                         if (rowIndex == playbackRows) {
                             item(key = "home-search") {
-                                Box(Modifier.fillMaxWidth().padding(horizontal = Lay.side, vertical = 12.dp)) {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = Lay.side, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     NovaButton("Search movies and TV", onClick = { nav.push(Screen.Search) })
+                                    NovaButton("Anime Hub", onClick = { nav.push(Screen.AnimeHub) })
                                 }
                             }
                         }
