@@ -1,6 +1,7 @@
 package org.phoenicx.nova.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -15,15 +16,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import org.phoenicx.nova.NovaApp
 import org.phoenicx.nova.data.*
+import org.phoenicx.nova.player.AnimePlaybackActivity
 import org.phoenicx.nova.ui.Navigator
 import org.phoenicx.nova.ui.Screen
 import org.phoenicx.nova.ui.components.*
@@ -31,6 +37,7 @@ import org.phoenicx.nova.ui.theme.Lay
 import org.phoenicx.nova.ui.theme.Nova
 import org.phoenicx.nova.ui.theme.NovaType
 import org.phoenicx.nova.ui.theme.UiScale
+import java.math.BigDecimal
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -70,6 +77,16 @@ private val homeCollections = listOf(
     Triple("top-today", "Top 10 Today", false), Triple("top-week", "Top 10 This Week", false), Triple("top-month", "Top 10 This Month", false)
 )
 private fun historyOrder(profile: HubProfile): List<Int> = profile.history.sortedByDescending { it.updated }.map { it.series }.distinct()
+private val catalogEpisodeLimit = BigDecimal("10000")
+private val catalogPositionLimit = BigDecimal("86400")
+
+private fun savedTime(position: BigDecimal): String {
+    val seconds = position.toInt()
+    val secondText = (seconds % 60).toString().padStart(2, '0')
+    val minutes = seconds / 60
+    if (minutes < 60) return "$minutes:$secondText"
+    return "${minutes / 60}:${(minutes % 60).toString().padStart(2, '0')}:$secondText"
+}
 
 @Composable
 fun AnimeHubScreen(nav: Navigator) {
@@ -266,30 +283,42 @@ fun AnimeHubScreen(nav: Navigator) {
 
 @Composable
 fun AnimeCatalogDetailScreen(nav: Navigator, input: HubAnime) {
+    val context = LocalContext.current
     val catalog = remember(api.server, api.userId) { MegaPlayCatalogApi(api) }
+    val profileKey = remember(catalog) { NovaApp.instance.prefs.activeKey }
+    val playbackSupported = remember(context) { AnimePlaybackActivity.isSupported(context) }
     val scope = rememberCoroutineScope()
-    var detail by remember { mutableStateOf<HubDetail?>(null) }
-    var profile by remember { mutableStateOf<HubProfile?>(null) }
-    var busy by remember { mutableStateOf(true) }
-    var saving by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var profileError by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(input.key) {
-        busy = true
+    var detail by remember(catalog, input.key) { mutableStateOf<HubDetail?>(null) }
+    var profile by remember(catalog, input.key) { mutableStateOf<HubProfile?>(null) }
+    var busy by remember(catalog, input.key) { mutableStateOf(true) }
+    var saving by remember(catalog, input.key) { mutableStateOf(false) }
+    var error by remember(catalog, input.key) { mutableStateOf<String?>(null) }
+    var profileError by remember(catalog, input.key) { mutableStateOf<String?>(null) }
+    var profileRefresh by remember(catalog, input.key) { mutableStateOf<Job?>(null) }
+    LaunchedEffect(catalog, input.key) {
         try {
             val resolved = catalog.match(input)
             detail = resolved.seriesId?.let { catalog.detail(it) }
-            val result = hubResult { catalog.profile() }
-            profile = result.getOrNull(); profileError = result.exceptionOrNull()?.message
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = e.message }
         finally { busy = false }
+    }
+    LifecycleResumeEffect(catalog, input.key) {
+        val refresh = scope.launch {
+            if (saving) return@launch
+            val result = hubResult { catalog.profile() }
+            result.onSuccess { profile = it; profileError = null }
+                .onFailure { profileError = it.message ?: "Could not load your anime profile" }
+        }
+        profileRefresh = refresh
+        onPauseOrDispose { refresh.cancel() }
     }
     val anime = detail?.show ?: input
     val id = anime.seriesId
     val entry = profile?.entries?.firstOrNull { it.series == id }
     fun update(status: String, favorite: Boolean) {
         if (id == null || profile == null || saving) return
+        profileRefresh?.cancel()
         saving = true
         scope.launch {
             try { catalog.saveList(HubListEntry(id, status, favorite, entry?.rating)); profile = catalog.profile(); profileError = null }
@@ -310,7 +339,7 @@ fun AnimeCatalogDetailScreen(nav: Navigator, input: HubAnime) {
                     Text(listOfNotNull(anime.year, anime.status, anime.score?.let { String.format(Locale.US, "%.1f / 10", it) }).joinToString(" · "), color = Nova.TextDim)
                     Text(anime.genres.joinToString(" · "), color = Nova.TextDim)
                     Text(anime.overview.orEmpty(), color = Nova.Text)
-                    if (busy) Text("Loading episodes and profile…", color = Nova.TextDim)
+                    if (busy) Text("Loading episodes…", color = Nova.TextDim)
                     if (error != null) Text(error.orEmpty(), color = Nova.TextDim)
                     if (profileError != null) Text(profileError.orEmpty(), color = Nova.TextDim)
                     if (profile != null && id != null) {
@@ -325,18 +354,40 @@ fun AnimeCatalogDetailScreen(nav: Navigator, input: HubAnime) {
                         }
                         if (saving) Text("Saving…", color = Nova.TextDim)
                     }
-                    Text("Catalog information only. Open an existing registered Jellyfin item to play. A supported catalog playback handoff is not available on this server build.", color = Nova.TextDim)
+                    if (!playbackSupported && !busy && detail != null) {
+                        Text("Anime Hub playback is unavailable on this device.", color = Nova.TextDim)
+                    }
                     NovaButton("Find in library", onClick = { nav.searchQuery = anime.title; nav.searchMode = "Movies/TV"; nav.push(Screen.Search) })
                 }
             }
             val eps = detail?.episodes.orEmpty()
             if (eps.isNotEmpty()) item { SectionTitle("Episodes") }
             items(eps, key = { it.number.stripTrailingZeros().toPlainString() }) { ep ->
+                val number = ep.number.stripTrailingZeros()
+                val episodeLabel = number.toPlainString()
                 val mark = profile?.history?.firstOrNull { it.series == id && it.episode.compareTo(ep.number) == 0 }
+                val watched = mark?.watched == true
+                val position = mark?.position?.takeIf { !watched && it >= BigDecimal.ONE && it <= catalogPositionLimit }
+                val hasTrack = ep.sub || ep.dub
+                val wholeEpisode = number.scale() <= 0 && number.signum() > 0 && number < catalogEpisodeLimit
                 Column(Modifier.fillMaxWidth().background(Nova.Surface).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Episode ${ep.number.stripTrailingZeros().toPlainString()} · ${ep.title}", color = Nova.Text)
-                    Text(listOfNotNull(if (ep.sub) "SUB" else null, if (ep.dub) "DUB" else null,
-                        if (mark?.watched == true) "Watched" else mark?.position?.let { "Resume ${it.toInt()}s" }).joinToString(" · "), color = Nova.TextDim)
+                    Text("Episode $episodeLabel · ${ep.title}", color = Nova.Text)
+                    val details = listOfNotNull(if (ep.sub) "SUB" else null, if (ep.dub) "DUB" else null, "Watched".takeIf { watched })
+                    if (details.isNotEmpty()) Text(details.joinToString(" · "), color = Nova.TextDim)
+                    if (playbackSupported && hasTrack && number.scale() > 0) {
+                        Text("Anime Hub playback supports whole episode numbers.", color = Nova.TextDim)
+                    }
+                    if (id != null && playbackSupported && hasTrack && wholeEpisode) {
+                        if (position != null) Text("Saved at ${savedTime(position)}. Seek to this time in the player.", color = Nova.TextDim)
+                        Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            fun play(language: String) {
+                                if (profileKey == null || profileKey != NovaApp.instance.prefs.activeKey) return
+                                AnimePlaybackActivity.start(context, id, ep.number, language, anime.title, position)
+                            }
+                            if (ep.sub) NovaButton("Play sub", compact = true, onClick = { play("sub") })
+                            if (ep.dub) NovaButton("Play dub", compact = true, onClick = { play("dub") })
+                        }
+                    }
                 }
             }
         }

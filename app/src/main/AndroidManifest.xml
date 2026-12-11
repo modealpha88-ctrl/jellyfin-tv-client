@@ -58,6 +58,11 @@
             android:exported="false"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout" />
 
+        <activity
+            android:name=".player.AnimePlaybackActivity"
+            android:exported="false"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout" />
+
         <!-- Offline downloads run as a "data sync" background task with a progress notification -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
