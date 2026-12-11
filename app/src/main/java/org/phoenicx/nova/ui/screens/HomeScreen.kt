@@ -115,6 +115,7 @@ class HomeState {
     val listState = LazyListState()
     val rowStates = mutableMapOf<String, LazyListState>()
     var lastRefresh = 0L
+    private var lastCatalogRefresh = 0L
 
     fun rowState(key: String) = rowStates.getOrPut(key) { LazyListState() }
 
@@ -123,7 +124,7 @@ class HomeState {
             error = null
             val resumeD = async { runCatching { api.resume() }.getOrDefault(emptyList()) }
             val nextD = async { runCatching { api.nextUp() }.getOrDefault(emptyList()) }
-            if (full || featured.isEmpty() || System.currentTimeMillis() - lastRefresh >= 15 * 60 * 1000L) {
+            if (full || featured.isEmpty() || System.currentTimeMillis() - lastCatalogRefresh >= 15 * 60 * 1000L) {
                 val featD = async { runCatching { api.featured(12) }.getOrDefault(emptyList()) }
                 val libs = api.libraries()
                 libsCache = libs
@@ -147,7 +148,7 @@ class HomeState {
                     catalog("new-movies", "New Movie Releases", true) { api.homeNewReleases("Movie") },
                     catalog("recent-movies", "Recently Added Movies") { api.homeRecentMovies() },
                     catalog("new-episodes", "New Episodes", true, true) { api.homeNewReleases("Episode") },
-                    catalog("imdb250", "IMDb Top 250") { api.homeNamedCollection("IMDb Top 250") },
+                    catalog("imdb250", "IMDb Top 250") { api.homeImdbTop250() },
                     catalog("watch-again", "Watch Again", true, true) { api.homeWatchAgain() },
                     catalog("fav", "My Favorites") { api.favorites() },
                 )
@@ -161,6 +162,7 @@ class HomeState {
                 extra.forEach { list += it.await() }
                 featured = featD.await()
                 rows = list.filter { it.items.isNotEmpty() }
+                lastCatalogRefresh = System.currentTimeMillis()
                 if (heroIndex >= featured.size) heroIndex = 0
             } else {
                 val r = resumeD.await()
@@ -396,12 +398,17 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
                             Spacer(Modifier.height(24.dp))
                         }
                     }
-                    item(key = "home-search") {
-                        Box(Modifier.fillMaxWidth().padding(horizontal = Lay.side, vertical = 12.dp)) {
-                            NovaButton("Search movies and TV", onClick = { nav.push(Screen.Search) })
+                    val playbackRows = state.rows.takeWhile { it.key == "resume" || it.key == "next" }.size
+                    for (rowIndex in 0..state.rows.size) {
+                        if (rowIndex == playbackRows) {
+                            item(key = "home-search") {
+                                Box(Modifier.fillMaxWidth().padding(horizontal = Lay.side, vertical = 12.dp)) {
+                                    NovaButton("Search movies and TV", onClick = { nav.push(Screen.Search) })
+                                }
+                            }
                         }
-                    }
-                    itemsIndexed(state.rows, key = { _, r -> r.key }) { rowIndex, row ->
+                        val row = state.rows.getOrNull(rowIndex) ?: continue
+                        item(key = row.key) {
                         ContentRow(
                             row = row,
                             rowIndex = rowIndex,
@@ -413,6 +420,7 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
                                 else nav.push(Screen.Detail(item.id))
                             },
                         )
+                        }
                     }
                     if (state.libsCache.isNotEmpty()) {
                         item(key = "home-libraries") {

@@ -3,6 +3,7 @@ package org.phoenicx.nova.data
 import android.net.Uri
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -365,9 +366,62 @@ class JellyfinApi(private val prefs: Prefs) {
         return items.filter { it.type in setOf("Movie", "Series", "Episode") }.distinctBy { it.id }
     }
 
+
+    // Same public chart source as KefinTweaks MoviesCache. Never send Jellyfin
+    // credentials or user history to the chart host; matching is done on the server.
+    private var homeImdbIds: List<String> = emptyList()
+    private var homeImdbFetchedAt = 0L
+
+    private suspend fun imdbChartIds(): List<String> = withContext(Dispatchers.IO) {
+        if (homeImdbIds.isNotEmpty() && System.currentTimeMillis() - homeImdbFetchedAt < 24 * 60 * 60 * 1000L) {
+            return@withContext homeImdbIds
+        }
+        try {
+            val request = Request.Builder()
+                .url("https://raw.githubusercontent.com/theapache64/top250/master/top250_min.json")
+                .header("Accept", "application/json").build()
+            val call = http.newCall(request)
+            call.timeout().timeout(8, TimeUnit.SECONDS)
+            val ids = call.execute().use { response ->
+                if (!response.isSuccessful) throw IOException("Chart unavailable")
+                val data = JSONArray(response.body?.string() ?: "[]")
+                val pattern = Regex("/title/(tt[0-9]+)")
+                (0 until minOf(data.length(), 250)).mapNotNull { index ->
+                    pattern.find(data.optJSONObject(index)?.optString("imdb_url").orEmpty())?.groupValues?.get(1)
+                }.distinct()
+            }
+            if (ids.isNotEmpty()) {
+                homeImdbIds = ids
+                homeImdbFetchedAt = System.currentTimeMillis()
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { /* Use the last successful public chart if available. */ }
+        homeImdbIds
+    }
+
+    suspend fun homeImdbTop250(): List<Item> = kotlinx.coroutines.coroutineScope {
+        val curated = homeNamedCollection("IMDb Top 250")
+        if (curated.isNotEmpty()) return@coroutineScope curated.take(24)
+        val ids = imdbChartIds()
+        if (ids.isEmpty()) return@coroutineScope emptyList()
+        val results = ids.chunked(40).map { chunk ->
+            async {
+                val query = chunk.joinToString(",") { "imdb.$it" }
+                val data = getObj("/Users/$userId/Items?Recursive=true&IncludeItemTypes=Movie&AnyProviderIdEquals=${enc(query)}&Fields=$fields,ProviderIds$imgParams&Limit=100")
+                val items = data.optJSONArray("Items") ?: JSONArray()
+                (0 until items.length()).mapNotNull { index ->
+                    val obj = items.optJSONObject(index) ?: return@mapNotNull null
+                    val id = obj.optJSONObject("ProviderIds")?.optString("Imdb").orEmpty()
+                    if (id in chunk) id to Item.parse(obj) else null
+                }
+            }
+        }.flatMap { it.await() }.toMap()
+        ids.mapNotNull { results[it] }.distinctBy { it.id }.take(24)
+    }
+
     suspend fun homeChristmas(): List<Item> =
         homeNamedCollection("Christmas Movies").ifEmpty {
-            homeItems("Movie", "PremiereDate", 24, "&Tags=Christmas")
+            homeItems("Movie", "PremiereDate", 24, "&Tags=christmas")
         }
 
     suspend fun homeLiveChannels(): List<Item> =
