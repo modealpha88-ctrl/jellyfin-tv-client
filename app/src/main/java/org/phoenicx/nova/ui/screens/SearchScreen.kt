@@ -10,6 +10,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -39,12 +40,22 @@ fun SearchScreen(nav: Navigator) {
     var anime by remember { mutableStateOf(SearchLane<HubAnime>()) }
     var streams by remember { mutableStateOf(SearchLane<HubRemote>()) }
     var sparks by remember { mutableStateOf(SearchLane<HubRemote>()) }
+    var titleIndex by remember(api.server, api.userId, api.token) { mutableStateOf<List<Item>>(emptyList()) }
+    var titleIndexReady by remember(api.server, api.userId, api.token) { mutableStateOf(false) }
     var animePage by remember { mutableIntStateOf(1) }
     val requester = remember { FocusRequester() }
     val grid = rememberLazyGridState()
     val gf = rememberGridFocus(nav, "discovery-search", firstOnOpen = false)
     val fromNav = remember { nav.focusNavOnEnter }
     val term = query.trim().take(150)
+    // Keep the typo index independent of keystrokes: changing text does not restart pagination.
+    LaunchedEffect(api.server, api.userId, api.token, term.length >= 3) {
+        if (term.length < 3 || titleIndexReady) return@LaunchedEffect
+        titleIndex = try { api.suggestionCatalog() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { emptyList() }
+        titleIndexReady = true
+    }
     LaunchedEffect(Unit) {
         if (!fromNav && gf.target < 0) { delay(120); runCatching { requester.requestFocus() } }
     }
@@ -83,7 +94,7 @@ fun SearchScreen(nav: Navigator) {
         delay(450)
         sparks = lane { catalog.vidsparkSearch(term) }
     }
-    val visible = when (mode) {
+    val serverVisible = when (mode) {
         "Anime" -> listOf(JellyfinApi.DiscoverySection("anime-library", "Registered Anime", libraryAnime.items))
         "Movies/TV" -> core.items.filter { it.key != "Episode" && !it.key.startsWith("source-") }
         "Streaming" -> core.items.filter { it.key.startsWith("source-") }
@@ -113,6 +124,21 @@ fun SearchScreen(nav: Navigator) {
             sparks.error?.let { add("VidSpark search: $it") }
         }
     }
+    val suggestions = remember(term, titleIndex) { TitleMatcher.suggest(term, titleIndex.map { it.name }) }
+    val directTitles = serverVisible.flatMap { section -> section.items.map { it.name } } +
+        animeCards.map { it.title } + streamCards.map { it.title } + sparkCards.map { it.title }
+    val showSuggestions = !loading && term.length >= 3 && suggestions.isNotEmpty() &&
+        directTitles.none { TitleMatcher.isDirectMatch(term, it) }
+    // If a misspelled query yields nothing, allow opening the nearest registered title directly.
+    // Remote provider searches still run only after a suggested spelling is selected.
+    val closestItems = if (!loading && serverVisible.isEmpty() && animeCards.isEmpty() &&
+        streamCards.isEmpty() && sparkCards.isEmpty() && (mode == "All" || mode == "Movies/TV")) {
+        val byTitle = titleIndex.associateBy { TitleMatcher.normalize(it.name) }
+        suggestions.filter { it.confidence >= 0.80 }.mapNotNull { byTitle[TitleMatcher.normalize(it.title)] }
+            .distinctBy { it.id }
+    } else emptyList()
+    val visible = serverVisible + if (closestItems.isNotEmpty())
+        listOf(JellyfinApi.DiscoverySection("fuzzy", "Closest titles in your library", closestItems)) else emptyList()
     val hasCards = visible.isNotEmpty() || animeCards.isNotEmpty() || streamCards.isNotEmpty() || sparkCards.isNotEmpty()
     val gridCount = visible.sumOf { it.items.size + 1 } +
         (if (animeCards.isNotEmpty()) animeCards.size + 1 else 0) +
@@ -132,9 +158,32 @@ fun SearchScreen(nav: Navigator) {
             }
             item(key = "hub") { NovaButton("Anime Hub", compact = true, onClick = { nav.push(Screen.AnimeHub) }) }
         }
+        if (showSuggestions) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = Lay.side, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Did you mean?", color = Nova.TextDim, modifier = Modifier.padding(end = 10.dp))
+                androidx.compose.foundation.lazy.LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    suggestions.forEach { suggestion ->
+                        item(key = suggestion.title) {
+                            NovaButton(suggestion.title, compact = true, onClick = {
+                                query = suggestion.title
+                                animePage = 1
+                            })
+                        }
+                    }
+                }
+            }
+        }
         when {
             term.length < 2 -> CenterMessage("Find something to watch", "Search the library and available server catalogs")
             loading && !hasCards -> SkeletonGrid()
+            !hasCards && !titleIndexReady && term.length >= 3 ->
+                CenterMessage("Checking similar titles", "Looking for possible spelling corrections")
             !hasCards -> CenterMessage("No results", messages.firstOrNull() ?: "Try a different title")
             else -> LazyVerticalGrid(
                 state = grid, columns = GridCells.Adaptive(UiScale.posterWidth.dp),
