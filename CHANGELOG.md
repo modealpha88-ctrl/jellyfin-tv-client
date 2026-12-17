@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.13
+
+- On Android TV, the Anime Hub player keeps the Anixo iframe open during provider errors and allows a replacement stream to start without a second Play gesture.
+- Press Menu to access the Anixo server picker. Automatic, Sora and Zozo reopen the same episode and audio track. Manual seeking may be needed after reopening.
+- Protect the last confirmed position while the provider recovers. Physical Skyworth playback remains unverified.
+
 ## 1.0.12
 
 - TV Home loads three catalog rows initially and fetches more as you scroll. Continue Watching and Next Episode retain priority.

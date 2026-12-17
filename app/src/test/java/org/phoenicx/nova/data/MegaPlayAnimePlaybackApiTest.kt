@@ -23,6 +23,18 @@ class MegaPlayAnimePlaybackApiTest {
         assertEquals(true, result.autoNext)
     }
 
+    @Test fun tvServerChoiceUsesValidatedAnixoUrls() {
+        for ((source, parameter) in listOf("auto" to "", "sora" to "&server=1", "zozo" to "&server=2")) {
+            val url = "$ANIXO_PLAYER_ORIGIN$path" + query.replace("&server=2", parameter)
+            val response = fixture().put("EmbedUrl", url)
+            val launch = validateAnimePlaybackLaunch(response, 700002, episode, "dub",
+                requireNotNull(parseExpiry(expires)), preferences.copy(source = source))
+            assertEquals(url, launch.embedUrl)
+            assertEquals("dub", launch.language)
+            assertEquals(episode, launch.episode)
+        }
+    }
+
     @Test fun rejectsCrossOriginAndWrongEpisodeUrls() {
         for (url in listOf(
             "https://other.example.invalid$path$query",

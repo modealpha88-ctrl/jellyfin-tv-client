@@ -40,6 +40,7 @@ import org.json.JSONObject
 import org.phoenicx.nova.NovaApp
 import org.phoenicx.nova.data.AnimePlaybackException
 import org.phoenicx.nova.data.AnimePlaybackLaunch
+import org.phoenicx.nova.data.AnimePlaybackPreferences
 import org.phoenicx.nova.data.MegaPlayAnimePlaybackApi
 import org.phoenicx.nova.immersiveOnPhone
 
@@ -53,6 +54,9 @@ class AnimePlaybackActivity : ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var back: Button
     private lateinit var syncButton: Button
+    private lateinit var serverButton: Button
+    private var preferredSource = "auto"
+    private var recoveryJob: Job? = null
     private lateinit var retry: Button
     private lateinit var restart: Button
     private var player: WebView? = null
@@ -131,7 +135,13 @@ class AnimePlaybackActivity : ComponentActivity() {
                     .setNegativeButton("Cancel", null).show()
             }
         }
+        serverButton = Button(this).apply {
+            text = "Anixo server"
+            visibility = View.GONE
+            setOnClickListener { chooseAnixoServer() }
+        }
         actions.addView(back)
+        actions.addView(serverButton)
         actions.addView(syncButton)
         actions.addView(retry)
         actions.addView(restart)
@@ -165,12 +175,27 @@ class AnimePlaybackActivity : ComponentActivity() {
         if (app.isTv) back.requestFocus()
     }
 
+    private fun chooseAnixoServer() {
+        if (!app.isTv || closing || !serverButton.isEnabled || serverButton.visibility != View.VISIBLE) return
+        // These are initial server preferences. Anixo can switch again inside the iframe.
+        val choices = listOf("auto", "sora", "zozo")
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Reopen this episode on Anixo")
+            .setItems(arrayOf("Automatic", "Sora", "Zozo")) { _, index ->
+                preferredSource = choices[index]
+                resolvePlayback()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun resolvePlayback() {
         if (closing) return
         if (!playbackApi.isCurrentSession()) {
             showError("The Jellyfin session changed. Reopen the episode from Anime Hub.", canRetry = false)
             return
         }
+        serverButton.isEnabled = false
         launchJob?.cancel()
         val previous = reporter
         previous?.finish()
@@ -190,7 +215,8 @@ class AnimePlaybackActivity : ComponentActivity() {
                     previous.cancel()
                 }
                 if (reporter === previous) reporter = null
-                val launch = playbackApi.launch(series, episode, language, device)
+                val launch = playbackApi.launch(series, episode, language, device,
+                    AnimePlaybackPreferences(source = preferredSource))
                 if (closing || !playbackApi.isCurrentSession()) return@launch
                 if (launch.expiresAt <= System.currentTimeMillis()) {
                     showError("The launch expired. Try again.")
@@ -202,12 +228,15 @@ class AnimePlaybackActivity : ComponentActivity() {
                     error.status in setOf(410, 429, 502, 503, 504))
                 val cooldown = if (error.status == 429) error.retryAfterSeconds ?: 120L else 0L
                 retry.isEnabled = cooldown == 0L
+                serverButton.isEnabled = canRetry && cooldown == 0L
                 showError(launchError(error), canRetry)
                 if (canRetry && cooldown > 0) {
                     delay(cooldown * 1000L)
                     retry.isEnabled = true
+                    serverButton.isEnabled = true
                 }
             } catch (_: IOException) {
+                serverButton.isEnabled = true
                 showError("Jellyfin could not be reached. Try again.")
             }
         }
@@ -223,7 +252,11 @@ class AnimePlaybackActivity : ComponentActivity() {
         if (app.isTv && applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             browser.post { android.util.Log.d("TVAudioSync", "engine=anime hardwareAccelerated=${browser.isHardwareAccelerated}") }
         }
-        if (app.isTv) syncButton.visibility = View.VISIBLE
+        if (app.isTv) {
+            syncButton.visibility = View.VISIBLE
+            serverButton.visibility = View.VISIBLE
+            serverButton.isEnabled = true
+        }
         val activeGeneration = ++generation
         reporter = AnimeProfileProgressReporter(playbackApi, launch, resumeSeconds) {
             if (!closing && activeGeneration == generation) showStatus("Jellyfin could not save the latest progress.")
@@ -234,7 +267,9 @@ class AnimePlaybackActivity : ComponentActivity() {
             allowFileAccess = false
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            mediaPlaybackRequiresUserGesture = true
+            // Anixo creates a replacement media element asynchronously after a server tap.
+            // A TV remote gesture may no longer be active when that element starts.
+            mediaPlaybackRequiresUserGesture = !app.isTv
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
             setGeolocationEnabled(false)
@@ -319,10 +354,27 @@ class AnimePlaybackActivity : ComponentActivity() {
         val event = envelope.optJSONObject("event") ?: return
         val type = event.optString("type")
         if (type == "aniembed:error" || type == "error") {
-            failPlayer("Anixo could not play this episode. Try again.")
+            if (!app.isTv) {
+                failPlayer("Anixo could not play this episode. Try again.")
+                return
+            }
+            // An error from one upstream is not terminal. Keep the iframe, its menu
+            // and fullscreen view alive while Anixo tries another stream.
+            active.protectForFailover()
+            if (recoveryJob == null) recoveryJob = lifecycleScope.launch {
+                delay(5000)
+                if (activeGeneration == generation && !closing) {
+                    showStatus("Playback stalled. Press Menu to change the Anixo server or retry.")
+                    retry.visibility = View.VISIBLE
+                }
+            }
             return
         }
         val update = active.acceptTrustedMessage(event.toString(), SystemClock.elapsedRealtime())
+        if (update != null && (update.playing || update.ended)) {
+            recoveryJob?.cancel()
+            recoveryJob = null
+        }
         if (active.hasPlayback) {
             startupJob?.cancel()
             retry.visibility = View.GONE
@@ -390,11 +442,17 @@ class AnimePlaybackActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (app.isTv && fullscreenView != null && !closing && event.keyCode == KeyEvent.KEYCODE_MENU) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) chooseAnixoServer()
+            return true
+        }
         if (app.isTv && fullscreenSurface?.handleRemote(event) { false } == true) return true
         if (app.isTv && player != null && fullscreenView == null && !closing) {
             if (event.keyCode == KeyEvent.KEYCODE_MENU) {
                 if (event.action == KeyEvent.ACTION_DOWN) {
-                    if (controls.hasFocus()) focusPlayer() else back.requestFocus()
+                    if (event.repeatCount == 0) {
+                        if (controls.hasFocus()) focusPlayer() else serverButton.requestFocus()
+                    }
                 }
                 return true
             }
@@ -410,6 +468,8 @@ class AnimePlaybackActivity : ComponentActivity() {
     private fun disposePlayer() {
         if (::syncButton.isInitialized) syncButton.visibility = View.GONE
         generation++
+        recoveryJob?.cancel()
+        recoveryJob = null
         startupJob?.cancel()
         exitFullscreen()
         player?.let { browser ->
