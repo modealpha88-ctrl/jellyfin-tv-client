@@ -295,6 +295,25 @@ fun TouchRefresh(onRefresh: suspend () -> Unit, modifier: Modifier = Modifier, c
 }
 
 @Composable
+private fun CardArtwork(item: Item, width: Int, landscape: Boolean) {
+    val tv = NovaApp.instance.isTv
+    val cap = if (landscape) 640 else 360
+    val pixels = if (tv) org.phoenicx.nova.ui.screens.tvArtWidth(
+        width, androidx.compose.ui.platform.LocalDensity.current.density, cap
+    ) else cap
+    val model = if (landscape) api.landscape(item, pixels) else api.poster(item, pixels)
+    var loading by remember(model) { mutableStateOf(model != null) }
+    if (!tv || loading) ShimmerBox(Modifier.fillMaxSize())
+    else Box(Modifier.fillMaxSize().background(Nova.SurfaceHi.copy(alpha = 0.55f)))
+    AsyncImage(
+        model = model, contentDescription = item.name, contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize(),
+        onSuccess = { if (tv) loading = false },
+        onError = { if (tv) loading = false },
+    )
+}
+
+@Composable
 fun PosterCard(
     item: Item,
     onClick: () -> Unit,
@@ -311,13 +330,7 @@ fun PosterCard(
             focusRequester = focusRequester,
             onFocused = onFocused,
         ) { focused ->
-            ShimmerBox(Modifier.fillMaxSize())
-            AsyncImage(
-                model = api.poster(item, 360),
-                contentDescription = item.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+            CardArtwork(item, width, landscape = false)
             if (api.poster(item) == null) {
                 Text(item.name, style = NovaType.Section, color = Nova.Text, textAlign = TextAlign.Center,
                     modifier = Modifier.align(Alignment.Center).padding(12.dp))
@@ -361,13 +374,7 @@ fun LandscapeCard(
         focusRequester = focusRequester,
         onFocused = onFocused,
     ) { focused ->
-        ShimmerBox(Modifier.fillMaxSize())
-        AsyncImage(
-            model = api.landscape(item, 640),
-            contentDescription = item.name,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
+        CardArtwork(item, width, landscape = true)
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(0.35f to Color.Transparent, 1f to Nova.BgDeep.copy(alpha = 0.90f))

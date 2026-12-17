@@ -52,6 +52,7 @@ class AnimePlaybackActivity : ComponentActivity() {
     private lateinit var surface: RemotePointerSurface
     private lateinit var status: TextView
     private lateinit var back: Button
+    private lateinit var syncButton: Button
     private lateinit var retry: Button
     private lateinit var restart: Button
     private var player: WebView? = null
@@ -119,7 +120,19 @@ class AnimePlaybackActivity : ComponentActivity() {
                 focusPlayer()
             }
         }
+        syncButton = Button(this).apply {
+            text = "Audio Sync"
+            visibility = View.GONE
+            setOnClickListener {
+                android.app.AlertDialog.Builder(this@AnimePlaybackActivity)
+                    .setTitle("Audio Sync")
+                    .setMessage("This embedded player controls both tracks. Reload to restart playback, then seek to the saved time shown in the player.")
+                    .setPositiveButton("Reload") { _, _ -> resolvePlayback() }
+                    .setNegativeButton("Cancel", null).show()
+            }
+        }
         actions.addView(back)
+        actions.addView(syncButton)
         actions.addView(retry)
         actions.addView(restart)
         controls = LinearLayout(this).apply {
@@ -207,6 +220,10 @@ class AnimePlaybackActivity : ComponentActivity() {
             return false
         }
         player = browser
+        if (app.isTv && applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            browser.post { android.util.Log.d("TVAudioSync", "engine=anime hardwareAccelerated=${browser.isHardwareAccelerated}") }
+        }
+        if (app.isTv) syncButton.visibility = View.VISIBLE
         val activeGeneration = ++generation
         reporter = AnimeProfileProgressReporter(playbackApi, launch, resumeSeconds) {
             if (!closing && activeGeneration == generation) showStatus("Jellyfin could not save the latest progress.")
@@ -391,6 +408,7 @@ class AnimePlaybackActivity : ComponentActivity() {
     }
 
     private fun disposePlayer() {
+        if (::syncButton.isInitialized) syncButton.visibility = View.GONE
         generation++
         startupJob?.cancel()
         exitFullscreen()

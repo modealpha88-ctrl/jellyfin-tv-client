@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.12
+
+- TV Home loads three catalog rows initially and fetches more as you scroll. Continue Watching and Next Episode retain priority.
+- TV artwork requests follow display size. Card shimmer stops after loading, and provider discovery overlaps WebView setup.
+- In the native TV player, open Audio Sync to adjust timing in 50 ms steps up to five seconds in either direction. The default is zero. PCM stereo and software audio are optional.
+- Embedded player recovery options depend on the source. Independent audio delay is unavailable in cross-origin web players.
+- Skyworth speaker timing and performance still need physical device verification.
+
 ## Unreleased
 
 - CI validates pull requests and `main` builds.

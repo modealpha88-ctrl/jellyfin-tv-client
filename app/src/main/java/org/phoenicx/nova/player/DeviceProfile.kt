@@ -7,13 +7,15 @@ import org.json.JSONObject
 /** Builds a Jellyfin DeviceProfile from the decoders this TV actually has. */
 object DeviceProfile {
 
-    private fun hasDecoder(mime: String): Boolean = try {
-        MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.any { info ->
-            !info.isEncoder && info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
-        }
-    } catch (e: Exception) {
-        false
+    private val decoderTypes by lazy {
+        runCatching {
+            MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.asSequence()
+                .filterNot { it.isEncoder }.flatMap { it.supportedTypes.asSequence() }
+                .map { it.lowercase() }.toSet()
+        }.getOrDefault(emptySet())
     }
+
+    private fun hasDecoder(mime: String) = mime in decoderTypes
 
     @Volatile private var cached: JSONObject? = null
     @Volatile private var cachedProgressive: JSONObject? = null

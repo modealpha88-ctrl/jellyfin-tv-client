@@ -15,6 +15,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -58,6 +59,60 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
     private val api = NovaApp.instance.api
     private val prefs = NovaApp.instance.prefs
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    private val tv = NovaApp.instance.isTv
+    private val syncPrefs = context.getSharedPreferences("audio_sync_media3_tv", Context.MODE_PRIVATE)
+    internal var audioSync by mutableStateOf(if (!tv) AudioSync() else AudioSync(
+        ms = syncPrefs.getInt("ms", 0).takeIf { it in -5000..5000 && it % 50 == 0 } ?: 0,
+        stereo = syncPrefs.getBoolean("stereo", false),
+        pass = syncPrefs.getBoolean("pass", true),
+        offload = syncPrefs.getBoolean("offload", false),
+        software = syncPrefs.getBoolean("software", false),
+    )); private set
+    @Volatile private var timing = audioSync
+    private var pcmOnly = false
+    private var recoveredAudio = false
+
+    internal fun setSyncOptions(next: AudioSync) {
+        val previous = audioSync
+        if (!tv || previous == next) return
+        timing = next
+        audioSync = next
+        syncPrefs.edit().putInt("ms", next.ms).putBoolean("stereo", next.stereo)
+            .putBoolean("pass", next.pass).putBoolean("offload", next.offload)
+            .putBoolean("software", next.software).apply()
+        if (previous.copy(ms = next.ms) != next) {
+            recoveredAudio = false
+            pcmOnly = speed != 1f
+            rebuildAudio()
+        }
+    }
+
+    // Reuse the current source and selection without restarting the reporting session.
+    private fun rebuildAudio() {
+        val old = player
+        val media = old.currentMediaItem
+        val pos = old.currentPosition.coerceAtLeast(0)
+        val play = old.playWhenReady
+        val next = buildPlayer(preferExtensions)
+        next.trackSelectionParameters = old.trackSelectionParameters.buildUpon()
+            .setAudioOffloadPreferences(next.trackSelectionParameters.audioOffloadPreferences)
+            .setMaxAudioChannelCount(next.trackSelectionParameters.maxAudioChannelCount).build()
+        next.volume = old.volume
+        replacePlayer(next)
+        old.release()
+        if (media == null) return
+        if (source?.isMegaPlayExternal == true) {
+            next.setMediaSource(ticketSource(media), pos)
+        } else next.setMediaItem(media, pos)
+        next.setPlaybackSpeed(speed)
+        next.prepare()
+        next.playWhenReady = play
+    }
+
+    private fun ticketSource(media: MediaItem) = DefaultMediaSourceFactory(context)
+        .setDataSourceFactory(OkHttpDataSource.Factory(api.http))
+        .createMediaSource(media)
 
     /** Rebuilt once with the app's own (FFmpeg) audio decoders if the device's decoder crashes. */
     var player: ExoPlayer by mutableStateOf(buildPlayer(preferExtensions = false)); private set
@@ -122,49 +177,40 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
         // Dolby / DTS sent straight to the TV or soundbar can't be sped up or slowed down.
         // Switch to decoding the sound in the app (and carry on from the same moment).
         // (Phones decode it in the app already, so only TVs need this.)
-        if (v != 1f && !pcmOnly && NovaApp.instance.isTv && player.audioFormat?.sampleMimeType in passthroughTypes) switchToPcm()
+        if (v != 1f && !pcmOnly && audioSync.encoded && tv && player.audioFormat?.sampleMimeType in passthroughTypes) switchToPcm()
     }
 
-    /** Audio decoded in the app (no passthrough), so the speed can be changed */
-    private var pcmOnly = false
     private val passthroughTypes = setOf(
         MimeTypes.AUDIO_AC3, MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC, MimeTypes.AUDIO_AC4,
         MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD, MimeTypes.AUDIO_DTS_EXPRESS, MimeTypes.AUDIO_TRUEHD,
     )
 
     private fun switchToPcm() {
-        val current = item ?: return
-        val pos = player.currentPosition.coerceAtLeast(0)
-        val keepMode = mode
-        val keepErrors = lastErrors.toList()
-        runCatching { player.release() }
+        if (player.currentMediaItem == null) return
         pcmOnly = true
-        replacePlayer(buildPlayer(preferExtensions))
-        player.setPlaybackSpeed(speed)
-        load(current.id, pos * 10_000, keepMode)
-        lastErrors.clear()
-        lastErrors += keepErrors
+        rebuildAudio()
     }
 
     private fun buildPlayer(preferExtensions: Boolean): ExoPlayer {
-        val renderers = object : DefaultRenderersFactory(context) {
-            override fun buildAudioSink(
-                context: android.content.Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean,
-            ): androidx.media3.exoplayer.audio.AudioSink? =
-                if (pcmOnly) {
-                    // No context = no passthrough: everything is decoded to normal audio, which can change speed
-                    @Suppress("DEPRECATION")
-                    androidx.media3.exoplayer.audio.DefaultAudioSink.Builder().build()
-                } else super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams)
-        }
+        val options = audioSync
+        val pcm = pcmOnly || !options.encoded || recoveredAudio
+        val diagnostics = if (tv && context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)
+            SyncDiagnostics() else null
+        val renderers = SyncRenderers(context, pcm, options.stereo, diagnostics, tv, preferExtensions) { timing }
             .setEnableDecoderFallback(true)
             .setExtensionRendererMode(
-                if (preferExtensions) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                if (preferExtensions || options.software || recoveredAudio) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                 else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
             )
         val selector = DefaultTrackSelector(context).apply {
             setParameters(
                 buildUponParameters()
+                    .apply {
+                        if (options.stereo) setMaxAudioChannelCount(2)
+                        if (tv) setAudioOffloadPreferences(AudioOffloadPreferences.Builder()
+                            .setAudioOffloadMode(if (!pcm && options.useOffload) AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+                                else AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED).build())
+                    }
                     .setPreferredAudioLanguage(Locale.getDefault().language)
                     .setPreferredTextLanguage(null)
             )
@@ -206,6 +252,12 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .build()
+        if (diagnostics != null) {
+            player.addAnalyticsListener(diagnostics)
+            player.setVideoFrameMetadataListener { ptsUs, releaseNs, _, _ ->
+                diagnostics.frame(ptsUs, releaseNs, timing.ms)
+            }
+        }
         player.addListener(object : Player.Listener {
             override fun onPlaybackParametersChanged(p: androidx.media3.common.PlaybackParameters) {
                 // The chosen speed didn't take (sound going straight to the TV): decode it in the app instead
@@ -255,6 +307,16 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
                 // certain files (Dolby Digital Plus, ...). Like the official Jellyfin app: rebuild the
                 // player once with the app's own decoders preferred and continue at the same spot.
                 val current = item
+                // Retry a failed AudioTrack once with decoded PCM, never on a guessed delay.
+                if (tv && !recoveredAudio && player.currentMediaItem != null &&
+                    (e.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+                     e.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED)) {
+                    recoveredAudio = true
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        if (this@PlayerController.player === player && player.playerError === e && scope.isActive) rebuildAudio()
+                    }
+                    return
+                }
                 if (source?.isMegaPlayExternal == true) {
                     error = "MegaPlay external stream could not play (${e.errorCodeName})."
                     return
@@ -429,10 +491,7 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
                     .build()
                 if (src.isMegaPlayExternal) {
                     // The ticket authorizes this stream. Do not attach Jellyfin credentials to redirects.
-                    val ticketSource = DefaultMediaSourceFactory(context)
-                        .setDataSourceFactory(OkHttpDataSource.Factory(api.http))
-                        .createMediaSource(mi)
-                    player.setMediaSource(ticketSource, startTicks / 10_000)
+                    player.setMediaSource(ticketSource(mi), startTicks / 10_000)
                 } else {
                     player.setMediaItem(mi, startTicks / 10_000)
                 }

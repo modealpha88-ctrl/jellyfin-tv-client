@@ -1,5 +1,7 @@
 # Plugin compatibility
 
+Version 1.0.12 retains the v1.0.11 provider contracts. Local tests cover provider routing and progress guards. Live plugin and Skyworth playback were not tested for this release.
+
 This matrix describes the installed Jellyfin server plugins found during the initial audit. A native Android TV client can consume server-side behavior exposed through Jellyfin APIs, media sources, channels, libraries, metadata, chapters, subtitles, or playback URLs. It cannot automatically load server DLLs or apply web-only CSS/JavaScript UI changes.
 
 | Plugin | Initial status | TV validation target |

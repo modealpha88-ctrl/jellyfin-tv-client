@@ -47,9 +47,10 @@ data class PlaybackSource(
 
 data class ExternalSub(val url: String, val language: String?, val title: String, val mime: String, val index: Int = -1)
 
-class JellyfinApi(private val prefs: Prefs) {
+class JellyfinApi(private val prefs: Prefs, tvDiagnostics: Boolean = false) {
 
     val http: OkHttpClient = OkHttpClient.Builder()
+        .apply { if (tvDiagnostics) eventListenerFactory { org.phoenicx.nova.TvNetworkMetrics() } }
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()

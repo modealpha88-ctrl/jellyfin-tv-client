@@ -72,6 +72,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
+import androidx.compose.runtime.snapshotFlow
 import org.phoenicx.nova.NovaApp
 import org.phoenicx.nova.tv.WatchNext
 import org.phoenicx.nova.data.Item
@@ -136,8 +138,44 @@ class HomeState {
             }
         } finally { refreshing = false }
     }
+    private suspend fun runRows(batch: List<Catalog>) {
+        progressive(batch.map { it.request }) { i, row ->
+            val catalog = batch[i]
+            publish(catalog.key, row)
+            if (row == null) retryRows[catalog.key] = catalog else retryRows.remove(catalog.key)
+        }
+    }
+
+    private val tv = NovaApp.instance.isTv
+    private val lanes = kotlinx.coroutines.sync.Semaphore(4)
+    private var pagingReady by mutableStateOf(false)
+    private var deferredRows by mutableStateOf<List<Catalog>>(emptyList())
+
+    private suspend fun <T> fetch(block: suspend () -> T): T =
+        if (!tv) block() else lanes.withPermit {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { block() }
+        }
+
+    suspend fun loadNearViewport() {
+        // Keep the batch queued until completion so leaving Home never loses a page.
+        snapshotFlow {
+            // Cached rows below the refresh frontier stay visible, but must not block revalidation.
+            if (!pagingReady || deferredRows.isEmpty()) return@snapshotFlow null
+            val boundary = order.indexOf(deferredRows.first().key)
+            val frontier = rows.count { order.indexOf(it.key) < boundary }
+            val count = tvPageSize(deferredRows.size, frontier,
+                listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1)
+            if (count == 0) null else deferredRows.take(count)
+        }.collect { batch ->
+            if (batch != null && pagingReady) {
+                runRows(batch)
+                if (deferredRows.take(batch.size) == batch) deferredRows = deferredRows.drop(batch.size)
+            }
+        }
+    }
+
     private val failed = mutableSetOf<String>()
-    private var order = listOf("resume", "next")
+    private var order by mutableStateOf(listOf("resume", "next"))
     private data class Catalog(val key: String, val title: String, val request: suspend () -> HomeRow)
 
     private fun publish(key: String, row: HomeRow?) {
@@ -164,19 +202,12 @@ class HomeState {
                 val refreshAll = full || System.currentTimeMillis() - lastCatalogRefresh >= 900000L
                 fun catalog(key: String, title: String, landscape: Boolean = false, play: Boolean = false,
                             block: suspend () -> List<Item>) = Catalog(key, title) {
-                    HomeRow(key, title, block().filter { it.id.isNotBlank() }.distinctBy { it.id }, landscape, play)
+                    fetch { HomeRow(key, title, block().filter { it.id.isNotBlank() }.distinctBy { it.id }, landscape, play) }
                 }
                 val core = listOf(
                     catalog("resume", "Continue Watching", true, true) { api.resume() },
                     catalog("next", "Next Episode", true, true) { api.nextUp() },
                 )
-                suspend fun runRows(batch: List<Catalog>) {
-                    progressive(batch.map { it.request }) { i, row ->
-                        val catalog = batch[i]
-                        publish(catalog.key, row)
-                        if (row == null) retryRows[catalog.key] = catalog else retryRows.remove(catalog.key)
-                    }
-                }
                 launch {
                     runRows(core)
                     if (core.none { it.key in failed }) {
@@ -185,7 +216,7 @@ class HomeState {
                     }
                 }
                 if (refreshAll || "hero" in failed) launch {
-                    progressive(listOf<suspend () -> List<Item>>({ api.featured(12) })) { _, items ->
+                    progressive(listOf<suspend () -> List<Item>>({ fetch { api.featured(12) } })) { _, items ->
                         if (items == null) failed += "hero" else {
                             failed -= "hero"
                             featured = items
@@ -208,23 +239,41 @@ class HomeState {
                     catalog("watch-again", "Watch Again", true, true) { api.homeWatchAgain() },
                     catalog("fav", "My Favorites") { api.favorites() },
                 )
+                val reloadLibraries = refreshAll || "libraries" in failed
                 val libraries = launch {
-                    if (refreshAll || "libraries" in failed) {
+                    if (reloadLibraries) {
                         try {
-                            libsCache = api.libraries()
+                            libsCache = fetch { api.libraries() }
                             failed -= "libraries"
                         } catch (e: CancellationException) { throw e }
                         catch (_: Exception) { failed += "libraries" }
                     }
                 }
                 order = (core + catalogs).map { it.key } + libsCache.map { "latest-${it.id}" }
-                runRows(catalogs.filter { refreshAll || it.key in failed })
+                if (tv) kotlinx.coroutines.yield() // Enqueue Continue Watching, Next and hero first.
+                val requested = catalogs.filter { refreshAll || it.key in failed }
+                val page = if (tv && refreshAll) requested.take(3) else requested
+                if (tv && refreshAll) {
+                    pagingReady = false
+                    deferredRows = requested.drop(page.size)
+                }
+                runRows(page)
+                if (tv && loaded) pagingReady = true
                 libraries.join()
                 val extra = libsCache.filter { it.collectionType !in setOf("movies", "tvshows", "boxsets", "livetv") }
-                    .map { lib -> catalog("latest-${lib.id}", "Recently Added · ${lib.name}") { api.latest(lib.id) } }
+                    .map { lib -> catalog("latest-${lib.id}", "Recently Added Â· ${lib.name}") { api.latest(lib.id) } }
                 order = (core + catalogs + extra).map { it.key }
                 rows = rows.filter { it.key in order }
-                runRows(extra.filter { refreshAll || it.key in failed || rows.none { row -> row.key == it.key } })
+                if (tv) {
+                    if (reloadLibraries) deferredRows = deferredRows.filterNot { it.key.startsWith("latest-") } + extra
+                    else runRows(extra.filter { it.key in failed })
+                    while (!loaded && deferredRows.isNotEmpty()) {
+                        val batch = deferredRows.take(3)
+                        runRows(batch)
+                        deferredRows = deferredRows.drop(batch.size)
+                    }
+                    pagingReady = true
+                } else runRows(extra.filter { refreshAll || it.key in failed || rows.none { row -> row.key == it.key } })
             }
             if (!loaded && failed.containsAll(listOf("resume", "next", "hero"))) {
                 error = "Couldn't reach your server"
@@ -248,6 +297,7 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
     val scope = rememberCoroutineScope()
     val fromNav = remember { nav.focusNavOnEnter }
 
+    if (NovaApp.instance.isTv) LaunchedEffect(state) { state.loadNearViewport() }
     LaunchedEffect(state.libsCache) { nav.libraries.value = state.libsCache }
     LaunchedEffect(state) {
         if (!state.loaded) {
@@ -322,7 +372,10 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
         val heroH: Dp = if (Lay.phone) (maxHeight * 0.56f - 90.dp).coerceAtLeast(340.dp)
         else (maxHeight - 90.dp - 128.dp).coerceAtLeast(300.dp)
         BackdropLayer(
-            heroItem?.let { api.backdrop(it) },
+            heroItem?.let {
+                if (NovaApp.instance.isTv) api.backdrop(it, context.resources.displayMetrics.widthPixels.coerceIn(960, 1920))
+                else api.backdrop(it)
+            },
             kenBurns = false,
             dim = if (heroArea) 0f else 0.5f,
             // Phone: the banner artwork scrolls away with the banner instead of staying behind the rows
@@ -420,11 +473,11 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
                                     }
                                     if (!Lay.phone) {
                                         Spacer(Modifier.weight(1f))
-                                        SlideIndicator(featured.size, state.heroIndex, slideProgress.value)
+                                        SlideIndicator(featured.size, state.heroIndex) { slideProgress.value }
                                     }
                                 }
                                 if (Lay.phone) {
-                                    SlideIndicator(featured.size, state.heroIndex, slideProgress.value)
+                                    SlideIndicator(featured.size, state.heroIndex) { slideProgress.value }
                                     Spacer(Modifier.height(8.dp))
                                 }
                             }
@@ -457,7 +510,7 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
                             }
                         }
                         val row = state.rows.getOrNull(rowIndex) ?: continue
-                        item(key = row.key) {
+                        item(key = row.key, contentType = if (row.landscape) "wide" else "poster") {
                         ContentRow(
                             row = row,
                             rowIndex = rowIndex,
@@ -623,7 +676,7 @@ fun TitleOrLogo(item: Item, maxLogoH: Dp, maxLogoW: Dp, big: Boolean) {
 }
 
 @Composable
-private fun SlideIndicator(count: Int, index: Int, progress: Float) {
+private fun SlideIndicator(count: Int, index: Int, progress: () -> Float) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         repeat(count.coerceAtMost(12)) { i ->
             val active = i == index
@@ -636,7 +689,11 @@ private fun SlideIndicator(count: Int, index: Int, progress: Float) {
                 if (active) {
                     Box(
                         Modifier
-                            .fillMaxWidth(progress.coerceIn(0.02f, 1f))
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                                scaleX = progress().coerceIn(0.02f, 1f)
+                            }
                             .height(4.dp)
                             .background(Nova.AccentBrushH)
                     )
