@@ -1,6 +1,9 @@
 package org.phoenicx.nova.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import org.phoenicx.nova.player.WebPlaybackActivity
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -401,7 +404,7 @@ fun RemoteCatalogDetailScreen(nav: Navigator, entry: HubRemote) {
     var busy by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         TopNav(nav, Screen.Search)
-        Column(Modifier.padding(Lay.side), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(Lay.side), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AsyncImage(entry.poster, entry.title, contentScale = ContentScale.Fit, modifier = Modifier.height(220.dp).fillMaxWidth())
             Text(entry.title, style = NovaType.Title, color = Nova.Text)
             Text(listOfNotNull(entry.year, entry.kind, entry.source).joinToString(" · "), color = Nova.TextDim)
@@ -418,8 +421,33 @@ fun RemoteCatalogDetailScreen(nav: Navigator, entry: HubRemote) {
                         finally { busy = false }
                     }
                 }
-            }) else Text("Not linked to a registered Jellyfin item. Catalog details only.", color = Nova.TextDim)
+            }) else CatalogPlayControls(entry)
             if (error != null) Text(error.orEmpty(), color = Nova.TextDim)
         }
     }
+}
+
+@Composable
+private fun CatalogPlayControls(entry: HubRemote) {
+    val context = LocalContext.current
+    var season by rememberSaveable(entry.providerId) { mutableStateOf(1) }
+    var episode by rememberSaveable(entry.providerId) { mutableStateOf(1) }
+    if (CatalogEmbeds.sources(entry.kind, entry.providerId, season, episode).isEmpty()) {
+        Text("No supported catalog ID for playback.", color = Nova.TextDim)
+        return
+    }
+    if (entry.kind == "tv") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            NovaButton("−", compact = true) { if (season > 1) { season--; episode = 1 } }
+            Text("Season $season", color = Nova.Text)
+            NovaButton("+", compact = true) { if (season < 9999) { season++; episode = 1 } }
+            NovaButton("−", compact = true) { if (episode > 1) episode-- }
+            Text("Episode $episode", color = Nova.Text)
+            NovaButton("+", compact = true) { if (episode < 99999) episode++ }
+        }
+    }
+    NovaButton("Play · Choose server", primary = true) {
+        WebPlaybackActivity.startCatalog(context, entry.kind, entry.providerId, season, episode)
+    }
+    Text("External players · Progress won’t sync to Jellyfin", color = Nova.TextDim)
 }
