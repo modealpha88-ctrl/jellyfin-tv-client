@@ -48,9 +48,9 @@ jobs:
 
   release:
     name: Build and publish tagged release
-    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish signed Anime Hub release v1.0.9'))
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish signed catalog playback release v1.0.10'))
     env:
-      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.9' }}
+      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.10' }}
     needs: validate
     runs-on: ubuntu-latest
     permissions:
@@ -104,3 +104,14 @@ jobs:
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
           files: release-assets/*
+      - name: Verify published APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk="Jellyfin-TV-Client-${RELEASE_TAG}.apk"
+          gh release view "$RELEASE_TAG" --json isDraft,isPrerelease,url --jq 'select(.isDraft == false and .isPrerelease == false) | .url' | grep '^https://github.com/'
+          gh release download "$RELEASE_TAG" --pattern "$apk" --dir "$RUNNER_TEMP/published"
+          cmp "release-assets/$apk" "$RUNNER_TEMP/published/$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$RUNNER_TEMP/published/$apk"
+          sha256sum "$RUNNER_TEMP/published/$apk"
