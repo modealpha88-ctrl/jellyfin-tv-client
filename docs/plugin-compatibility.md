@@ -35,3 +35,7 @@ Server source audit matched the installed Windows DLL and verified protected rou
 ## v1.0.9 catalog playback handoff
 
 Merged PR #8 (f0f2370) after successful Android CI run 48865630983: compilation, Gradle checks including unit tests, lint, and APK generation passed. Adds the authenticated MegaPlay Web 0.10.6.0 handoff for eligible whole-number anime episodes, player-only iframe activity, Sub/Dub controls, origin-checked progress events, manual resume seeking and startup position protection. Fractional episodes remain catalog-only. Existing Jellyfin playback is unchanged. The server console supplied by the user shows Jellyfin 12.4 loading MegaPlay Web 0.10.6.0 after launching with the opt-in environment variable. Authenticated handoff, live playback, actual progress callbacks and phone/tablet/TV behavior remain unverified. Server enablement is process-scoped unless separately configured. This is a signed device-testing update, not evidence of live playback compatibility.
+
+## Catalog movie and episode playback
+
+Unlinked Streaming and VidSpark search results open a direct provider chooser. Viduki, VidSpark and VidSrc accept TMDB or IMDb IDs. Vidora requires TMDB. Select season and episode manually for shows. Press Menu, then Change server to switch. These choices are built into the client and do not read per-item MegaPlay settings. No library item is created and no Jellyfin progress is posted. Registered playback and Anime Hub keep their existing rules. Live provider availability and TV playback remain unverified.

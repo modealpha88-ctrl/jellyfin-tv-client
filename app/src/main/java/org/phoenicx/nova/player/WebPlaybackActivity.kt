@@ -39,6 +39,7 @@ import org.json.JSONObject
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.phoenicx.nova.NovaApp
+import org.phoenicx.nova.data.CatalogEmbeds
 import org.phoenicx.nova.data.MegaPlayEmbedSource
 import org.phoenicx.nova.data.MegaPlayPlaybackException
 import java.io.IOException
@@ -83,8 +84,12 @@ class WebPlaybackActivity : ComponentActivity() {
         val app = NovaApp.instance
         val server = app.api.server.toHttpUrlOrNull()
         val profile = app.prefs.activeKey
-        val itemId = intent.getStringExtra(EXTRA_ITEM_ID)
-        if (server == null || profile == null || itemId.isNullOrBlank()) {
+        val itemId = intent.getStringExtra(EXTRA_ITEM_ID).orEmpty()
+        val catalog = if (embedMode && itemId.isEmpty()) CatalogEmbeds.sources(
+            intent.getStringExtra(EXTRA_KIND).orEmpty(), intent.getStringExtra(EXTRA_PROVIDER_ID).orEmpty(),
+            intent.getIntExtra(EXTRA_SEASON, 0), intent.getIntExtra(EXTRA_EPISODE, 0),
+        ) else emptyList()
+        if (server == null || profile == null || (itemId.isBlank() && catalog.isEmpty())) {
             finish()
             return
         }
@@ -133,6 +138,7 @@ class WebPlaybackActivity : ComponentActivity() {
                     if (!resumeGate.accept(progress)) return@addWebMessageListener
                     resumeConfirmed = true
                     latestTicks = progress.ticks
+                    if (catalog.isNotEmpty()) return@addWebMessageListener
                     val reporter = progressReporter ?: EmbedProgressReporter(itemId, profile).also {
                         progressReporter = it
                     }
@@ -229,6 +235,19 @@ class WebPlaybackActivity : ComponentActivity() {
             }
         })
         if (embedMode) {
+            if (catalog.isNotEmpty()) {
+                openEpisode.text = "Change server"
+                fun chooseServer() {
+                    AlertDialog.Builder(this@WebPlaybackActivity)
+                        .setTitle("Choose server")
+                        .setItems(catalog.map { it.name }.toTypedArray()) { _, index -> loadEmbed(catalog[index]) }
+                        .setOnCancelListener { if (!embedLoaded) finish() }
+                        .show()
+                }
+                openEpisode.setOnClickListener { chooseServer() }
+                chooseServer()
+                return
+            }
             openEpisode.setOnClickListener { loadEmbedSources(itemId, autoPlay = false) }
             loadEmbedSources(itemId, autoPlay = true)
             return
@@ -499,6 +518,20 @@ class WebPlaybackActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val EXTRA_KIND = "catalog_kind"
+        private const val EXTRA_PROVIDER_ID = "catalog_provider_id"
+        private const val EXTRA_SEASON = "catalog_season"
+        private const val EXTRA_EPISODE = "catalog_episode"
+
+        fun startCatalog(context: Context, kind: String, id: String, season: Int, episode: Int) {
+            context.startActivity(Intent(context, WebPlaybackActivity::class.java)
+                .putExtra(EXTRA_EMBED, true)
+                .putExtra(EXTRA_KIND, kind)
+                .putExtra(EXTRA_PROVIDER_ID, id)
+                .putExtra(EXTRA_SEASON, season)
+                .putExtra(EXTRA_EPISODE, episode))
+        }
+
         private const val EXTRA_ITEM_ID = "web_item_id"
         private const val EXTRA_EMBED = "megaplay_embed"
         private const val EXTRA_START_TICKS = "megaplay_start_ticks"
