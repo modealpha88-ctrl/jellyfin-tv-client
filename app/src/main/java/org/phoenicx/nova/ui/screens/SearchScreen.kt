@@ -48,20 +48,25 @@ fun SearchScreen(nav: Navigator) {
     LaunchedEffect(Unit) {
         if (!fromNav && gf.target < 0) { delay(120); runCatching { requester.requestFocus() } }
     }
-    LaunchedEffect(term) {
-        nav.searchQuery = query
+    LaunchedEffect(term) { nav.searchQuery = query }
+    val showAnime = mode == "Anime" || mode == "All"
+    val showStreaming = mode == "All" || mode == "Streaming" || mode == "Movies/TV"
+    LaunchedEffect(term, mode) {
+        if (mode == "Anime") { core = SearchLane(); return@LaunchedEffect }
         core = SearchLane(loading = term.length >= 2)
         if (term.length < 2) return@LaunchedEffect
         delay(350)
-        core = lane { api.discoverySearch(term) }
+        core = lane { api.discoverySearch(term, mode) }
     }
-    LaunchedEffect(term) {
+    LaunchedEffect(term, mode == "Anime") {
+        if (mode != "Anime") { libraryAnime = SearchLane(); return@LaunchedEffect }
         libraryAnime = SearchLane(loading = term.length >= 2)
         if (term.length < 2) return@LaunchedEffect
         delay(350)
         libraryAnime = lane { api.animeCatalog("search", term) }
     }
-    LaunchedEffect(term, animePage) {
+    LaunchedEffect(term, animePage, showAnime) {
+        if (!showAnime) { anime = SearchLane(); return@LaunchedEffect }
         anime = SearchLane(loading = term.length >= 2)
         if (term.length < 2) return@LaunchedEffect
         delay(350)
@@ -71,13 +76,15 @@ fun SearchScreen(nav: Navigator) {
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { SearchLane(error = e.message ?: "Anime search unavailable") }
     }
-    LaunchedEffect(term) {
+    LaunchedEffect(term, showStreaming) {
+        if (!showStreaming) { streams = SearchLane(); return@LaunchedEffect }
         streams = SearchLane(loading = term.length >= 3)
         if (term.length < 3) return@LaunchedEffect
         delay(450)
         streams = lane { catalog.streamingSearch(term) }
     }
-    LaunchedEffect(term) {
+    LaunchedEffect(term, showStreaming) {
+        if (!showStreaming) { sparks = SearchLane(); return@LaunchedEffect }
         sparks = SearchLane(loading = term.length >= 3)
         if (term.length < 3) return@LaunchedEffect
         delay(450)
@@ -89,8 +96,6 @@ fun SearchScreen(nav: Navigator) {
         "Streaming" -> core.items.filter { it.key.startsWith("source-") }
         else -> core.items
     }.filter { it.items.isNotEmpty() }
-    val showAnime = mode == "Anime" || mode == "All"
-    val showStreaming = mode == "All" || mode == "Streaming" || mode == "Movies/TV"
     val animeCards = if (showAnime) anime.items.distinctBy { it.key } else emptyList()
     val streamCards = if (showStreaming) streams.items else emptyList()
     val sparkCards = if (showStreaming) sparks.items.map { s ->

@@ -46,13 +46,16 @@ class NovaApp : Application(), ImageLoaderFactory {
         if (!isTv) runCatching { org.phoenicx.nova.download.Downloads.resumePending() }
     }
 
+    private val lowMemoryTv get() = isTv &&
+        (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice
+
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .okHttpClient(api.http)
-        .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.20).build() }
+        .memoryCache { MemoryCache.Builder(this).maxSizePercent(if (lowMemoryTv) 0.15 else 0.20).build() }
         .diskCache {
             DiskCache.Builder().directory(cacheDir.resolve("images")).maxSizeBytes(250L * 1024 * 1024).build()
         }
-        .crossfade(250)
+        .crossfade(if (lowMemoryTv) 0 else 250)
         .respectCacheHeaders(false)
         .build()
 

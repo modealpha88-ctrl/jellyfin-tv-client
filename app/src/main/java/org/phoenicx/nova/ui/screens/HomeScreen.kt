@@ -68,11 +68,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import coil.compose.AsyncImage
-import kotlinx.coroutines.async
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.phoenicx.nova.NovaApp
+import org.phoenicx.nova.tv.WatchNext
 import org.phoenicx.nova.data.Item
 import org.phoenicx.nova.player.Launcher
 import org.phoenicx.nova.ui.Navigator
@@ -119,25 +120,80 @@ class HomeState {
 
     fun rowState(key: String) = rowStates.getOrPut(key) { LazyListState() }
 
-    suspend fun load(full: Boolean) = coroutineScope {
+    private var refreshing by mutableStateOf(false)
+    private val retryRows = androidx.compose.runtime.mutableStateMapOf<String, Catalog>()
+    val retries get() = if (refreshing) emptyList() else order.mapNotNull { key ->
+        retryRows[key]?.let { key to it.title }
+    }
+    suspend fun retry(key: String) {
+        val row = retryRows[key] ?: return
+        if (refreshing) return
+        refreshing = true
         try {
-            error = null
-            val resumeD = async { runCatching { api.resume() }.getOrDefault(emptyList()) }
-            val nextD = async { runCatching { api.nextUp() }.getOrDefault(emptyList()) }
-            if (full || featured.isEmpty() || System.currentTimeMillis() - lastCatalogRefresh >= 15 * 60 * 1000L) {
-                val featD = async { runCatching { api.featured(12) }.getOrDefault(emptyList()) }
-                val libs = api.libraries()
-                libsCache = libs
-                // Optional catalogs load independently; unsupported server features cannot break Home.
-                suspend fun safe(block: suspend () -> List<Item>): List<Item> = try {
-                    block().filter { it.id.isNotBlank() }.distinctBy { it.id }
-                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (_: Exception) { emptyList() }
-                fun catalog(key: String, title: String, landscape: Boolean = false, play: Boolean = false,
-                            block: suspend () -> List<Item>) = async {
-                    HomeRow(key, title, safe(block), landscape, play)
-                }
+            progressive(listOf(row.request)) { _, result ->
+                publish(key, result)
+                if (result != null) retryRows.remove(key)
+            }
+        } finally { refreshing = false }
+    }
+    private val failed = mutableSetOf<String>()
+    private var order = listOf("resume", "next")
+    private data class Catalog(val key: String, val title: String, val request: suspend () -> HomeRow)
 
+    private fun publish(key: String, row: HomeRow?) {
+        if (row == null) {
+            failed += key
+            return
+        }
+        failed -= key
+        val focused = rows.getOrNull(focusedRow)?.key
+        rows = (rows.filterNot { it.key == key } + listOfNotNull(row.takeIf { it.items.isNotEmpty() }))
+            .sortedBy { order.indexOf(it.key) }
+        focusedRow = rows.indexOfFirst { it.key == focused }.coerceAtLeast(0)
+        if (rows.isNotEmpty()) loaded = true
+    }
+
+    suspend fun load(full: Boolean, onCore: (WatchNext.Snapshot) -> Unit = {}) {
+        if (refreshing || (!full && System.currentTimeMillis() - lastRefresh < 2000)) return
+        refreshing = true
+        error = null
+        try {
+            coroutineScope {
+                val server = api.server
+                val user = api.userId
+                val refreshAll = full || System.currentTimeMillis() - lastCatalogRefresh >= 900000L
+                fun catalog(key: String, title: String, landscape: Boolean = false, play: Boolean = false,
+                            block: suspend () -> List<Item>) = Catalog(key, title) {
+                    HomeRow(key, title, block().filter { it.id.isNotBlank() }.distinctBy { it.id }, landscape, play)
+                }
+                val core = listOf(
+                    catalog("resume", "Continue Watching", true, true) { api.resume() },
+                    catalog("next", "Next Episode", true, true) { api.nextUp() },
+                )
+                suspend fun runRows(batch: List<Catalog>) {
+                    progressive(batch.map { it.request }) { i, row ->
+                        val catalog = batch[i]
+                        publish(catalog.key, row)
+                        if (row == null) retryRows[catalog.key] = catalog else retryRows.remove(catalog.key)
+                    }
+                }
+                launch {
+                    runRows(core)
+                    if (core.none { it.key in failed }) {
+                        fun items(key: String) = rows.firstOrNull { it.key == key }?.items.orEmpty()
+                        onCore(WatchNext.Snapshot(server, user, items("resume"), items("next")))
+                    }
+                }
+                if (refreshAll || "hero" in failed) launch {
+                    progressive(listOf<suspend () -> List<Item>>({ api.featured(12) })) { _, items ->
+                        if (items == null) failed += "hero" else {
+                            failed -= "hero"
+                            featured = items
+                            if (heroIndex >= items.size) heroIndex = 0
+                            if (items.isNotEmpty()) loaded = true
+                        }
+                    }
+                }
                 val catalogs = listOf(
                     catalog("live", "Live TV · Channels", true, true) { api.homeLiveChannels() },
                     catalog("christmas", "Christmas Movies", true) { api.homeChristmas() },
@@ -152,41 +208,35 @@ class HomeState {
                     catalog("watch-again", "Watch Again", true, true) { api.homeWatchAgain() },
                     catalog("fav", "My Favorites") { api.favorites() },
                 )
-                val extra = libs.filter { it.collectionType !in setOf("movies", "tvshows", "boxsets", "livetv") }
-                    .map { lib -> catalog("latest-${lib.id}", "Recently Added · ${lib.name}") { api.latest(lib.id) } }
-
-                val list = mutableListOf<HomeRow>()
-                list += HomeRow("resume", "Continue Watching", resumeD.await().distinctBy { it.id }, landscape = true, playOnClick = true)
-                list += HomeRow("next", "Next Episode", nextD.await().distinctBy { it.id }, landscape = true, playOnClick = true)
-                catalogs.forEach { list += it.await() }
-                extra.forEach { list += it.await() }
-                featured = featD.await()
-                rows = list.filter { it.items.isNotEmpty() }
-                lastCatalogRefresh = System.currentTimeMillis()
-                if (heroIndex >= featured.size) heroIndex = 0
-            } else {
-                val r = resumeD.await()
-                val n = nextD.await()
-                val updated = rows.toMutableList()
-                fun upsert(key: String, title: String, items: List<Item>, pos: Int) {
-                    val i = updated.indexOfFirst { it.key == key }
-                    if (items.isEmpty()) { if (i >= 0) updated.removeAt(i); return }
-                    val row = HomeRow(key, title, items.distinctBy { it.id }, landscape = true, playOnClick = true)
-                    if (i >= 0) updated[i] = row else updated.add(pos.coerceAtMost(updated.size), row)
+                val libraries = launch {
+                    if (refreshAll || "libraries" in failed) {
+                        try {
+                            libsCache = api.libraries()
+                            failed -= "libraries"
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { failed += "libraries" }
+                    }
                 }
-                upsert("resume", "Continue Watching", r, 0)
-                upsert("next", "Next Episode", n, if (updated.firstOrNull()?.key == "resume") 1 else 0)
-                rows = updated
+                order = (core + catalogs).map { it.key } + libsCache.map { "latest-${it.id}" }
+                runRows(catalogs.filter { refreshAll || it.key in failed })
+                libraries.join()
+                val extra = libsCache.filter { it.collectionType !in setOf("movies", "tvshows", "boxsets", "livetv") }
+                    .map { lib -> catalog("latest-${lib.id}", "Recently Added � ${lib.name}") { api.latest(lib.id) } }
+                order = (core + catalogs + extra).map { it.key }
+                rows = rows.filter { it.key in order }
+                runRows(extra.filter { refreshAll || it.key in failed || rows.none { row -> row.key == it.key } })
             }
-            loaded = true
-            lastRefresh = System.currentTimeMillis()
-        } catch (e: Exception) {
-            if (!loaded) error = e.message ?: "Couldn't reach your server"
-        }
-        Unit
+            if (!loaded && failed.containsAll(listOf("resume", "next", "hero"))) {
+                error = "Couldn't reach your server"
+            } else {
+                loaded = true
+                lastRefresh = System.currentTimeMillis()
+                if (full || lastRefresh - lastCatalogRefresh >= 900000L) lastCatalogRefresh = lastRefresh
+            }
+        } finally { refreshing = false }
     }
 
-    var libsCache: List<org.phoenicx.nova.data.Library> = emptyList()
+    var libsCache by mutableStateOf<List<org.phoenicx.nova.data.Library>>(emptyList())
 }
 
 
@@ -198,21 +248,19 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
     val scope = rememberCoroutineScope()
     val fromNav = remember { nav.focusNavOnEnter }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(state.libsCache) { nav.libraries.value = state.libsCache }
+    LaunchedEffect(state) {
         if (!state.loaded) {
-            state.load(full = true)
+            state.load(full = true) { WatchNext.sync(context, it) }
             nav.libraries.value = state.libsCache
         }
         // Search & Add: only when the server has the Torvia plugin and this user may use it
         nav.refreshTorvia()
-        // Android TV: keep the TV home screen's "Continue watching" row up to date
-        org.phoenicx.nova.tv.WatchNext.sync(context)
     }
-    LifecycleResumeEffect(Unit) {
+    LifecycleResumeEffect(state) {
         if (state.loaded) {
             scope.launch {
-                state.load(full = false)
-                org.phoenicx.nova.tv.WatchNext.sync(context)
+                state.load(full = false) { WatchNext.sync(context, it) }
             }
         }
         onPauseOrDispose { }
@@ -269,7 +317,7 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
 
     var navHeightPx by remember { mutableIntStateOf(0) }
     // Phones and tablets: pull down to reload everything
-    org.phoenicx.nova.ui.components.TouchRefresh({ state.load(full = true); nav.libraries.value = state.libsCache; nav.refreshTorvia() }, Modifier.fillMaxSize()) {
+    org.phoenicx.nova.ui.components.TouchRefresh({ state.load(full = true) { WatchNext.sync(context, it) }; nav.libraries.value = state.libsCache; nav.refreshTorvia() }, Modifier.fillMaxSize()) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val heroH: Dp = if (Lay.phone) (maxHeight * 0.56f - 90.dp).coerceAtLeast(340.dp)
         else (maxHeight - 90.dp - 128.dp).coerceAtLeast(300.dp)
@@ -423,6 +471,13 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
                         )
                         }
                     }
+                    for ((key, title) in state.retries) {
+                        item(key = "retry-$key") {
+                            Box(Modifier.padding(horizontal = Lay.side, vertical = 8.dp)) {
+                                NovaButton("Retry $title", onClick = { scope.launch { state.retry(key) } })
+                            }
+                        }
+                    }
                     if (state.libsCache.isNotEmpty()) {
                         item(key = "home-libraries") {
                             Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
@@ -445,10 +500,10 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
     }
 
     // Restore focus when coming back to Home (the top bar handles it when opened from the top bar)
-    LaunchedEffect(Unit) {
+    LaunchedEffect(state) {
         if (fromNav) return@LaunchedEffect
         delay(80)
-        if (state.heroMode || state.lastFocusKey == null) {
+        if (heroItem != null && (state.heroMode || state.lastFocusKey == null)) {
             runCatching { heroRequester.requestFocus() }
         } else if (runCatching { cardRequester.requestFocus() }.isFailure) {
             heroArea = true; state.heroMode = true; goToHero()
@@ -480,7 +535,7 @@ private fun ContentRow(
             ) {
                 itemsIndexed(row.items, key = { _, it -> it.id }) { _, item ->
                     val key = "${row.key}/${item.id}"
-                    val req = if (state.lastFocusKey == key) cardRequester else null
+                    val req = if (state.lastFocusKey == key || (state.lastFocusKey == null && rowIndex == 0 && item.id == row.items.first().id)) cardRequester else null
                     val onFocused = {
                         state.focusedItem = item
                         state.lastFocusKey = key

@@ -32,8 +32,10 @@ object WatchNext {
         return runCatching { context.packageManager.resolveContentProvider(TvContractCompat.AUTHORITY, 0) != null }.getOrDefault(false)
     }
 
-    /** Re-reads Continue Watching and Next Up from the server and updates the TV's row */
-    fun sync(context: Context) {
+    data class Snapshot(val server: String, val user: String, val resume: List<Item>, val next: List<Item>)
+
+    /** Home already has both rows. Other callers can request a fresh read. */
+    fun sync(context: Context, snapshot: Snapshot? = null) {
         val ctx = context.applicationContext
         if (!supported(ctx)) return
         CoroutineScope(Dispatchers.IO).launch {
@@ -41,8 +43,12 @@ object WatchNext {
                 runCatching {
                     val api = NovaApp.instance.api
                     if (!api.isLoggedIn) { clear(ctx); return@runCatching }
-                    val resume = runCatching { api.resume() }.getOrDefault(emptyList())
-                    val next = runCatching { api.nextUp() }.getOrDefault(emptyList())
+                    val server = api.server
+                    val user = api.userId
+                    if (snapshot != null && (snapshot.server != server || snapshot.user != user)) return@runCatching
+                    val resume = snapshot?.resume ?: api.resume()
+                    val next = snapshot?.next ?: api.nextUp()
+                    if (api.server != server || api.userId != user || !api.isLoggedIn) return@runCatching
                     clear(ctx)
                     val now = System.currentTimeMillis()
                     resume.take(10).forEachIndexed { i, item -> insert(ctx, item, TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE, now - i * 60_000L) }

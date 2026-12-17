@@ -26,7 +26,6 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
@@ -124,16 +123,25 @@ fun AnimeHubScreen(nav: Navigator) {
         try {
             when (tab) {
                 "Home" -> supervisorScope {
-                    val profileTask = async { hubResult { catalog.profile() } }
-                    // Discovery enforces its own parental-policy denial. Do not substitute other rankings.
-                    val tasks = homeCollections.map { (key, title, episode) ->
-                        async {
-                            val result = hubResult { catalog.discovery(key, episodes = episode) }
-                            HubRail(key, title, result.getOrNull()?.items.orEmpty(), result.exceptionOrNull()?.message)
+                    val slots = arrayOfNulls<HubRail>(homeCollections.size + 1)
+                    fun publish(index: Int, row: HubRail) {
+                        slots[index] = row
+                        rails = slots.filterNotNull()
+                        if (row.cards.isNotEmpty()) busy = false
+                    }
+                    launch {
+                        val requests = homeCollections.map { (key, title, episode) ->
+                            suspend {
+                                val result = hubResult { catalog.discovery(key, episodes = episode) }
+                                HubRail(key, title, result.getOrNull()?.items.orEmpty(), result.exceptionOrNull()?.message)
+                            }
+                        }
+                        progressive(requests, timeout = 20000) { i, rail ->
+                            val (key, title) = homeCollections[i]
+                            publish(i + 1, rail ?: HubRail(key, title, emptyList(), "Catalog timed out"))
                         }
                     }
-                    val discovered = tasks.map { it.await() }
-                    profile = profileTask.await().getOrNull()
+                    profile = hubResult { catalog.profile() }.getOrNull()
                     val p = profile
                     val resume = if (p != null) {
                         val excluded = p.entries.filter { it.status in setOf("Completed", "Dropped") }.map { it.series }.toSet()
@@ -142,7 +150,7 @@ fun AnimeHubScreen(nav: Navigator) {
                             .distinct().filterNot { it in excluded }.take(16)
                         hubResult { catalog.cards(ids) }.getOrDefault(emptyList())
                     } else emptyList()
-                    rails = listOf(HubRail("resume", "Continue Watching", resume)) + discovered
+                    publish(0, HubRail("resume", "Continue Watching", resume))
                 }
                 "Explore", "Search" -> {
                     if (tab == "Search" && query.trim().length < 2) return@LaunchedEffect

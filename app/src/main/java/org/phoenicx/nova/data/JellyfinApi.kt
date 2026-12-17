@@ -16,6 +16,14 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+// Invoked inside Dispatchers.IO. Keep ownership through body consumption so
+// cancellation also interrupts a blocked read, including plugin searches.
+internal suspend fun <T> okhttp3.Call.readResponse(read: (okhttp3.Response) -> T): T =
+    kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation { cancel() }
+        if (continuation.isActive) continuation.resumeWith(runCatching { execute().use(read) })
+    }
+
 class ApiException(message: String, val code: Int = 0) : IOException(message)
 
 data class Library(val id: String, val name: String, val collectionType: String?, val primaryTag: String?)
@@ -58,6 +66,8 @@ class JellyfinApi(private val prefs: Prefs) {
         return if (tok.isNullOrEmpty()) base else "$base, Token=\"$tok\""
     }
 
+    private val reads = SharedReads<Triple<String, String?, Long?>, String>()
+
     private suspend fun call(
         method: String,
         path: String,
@@ -79,21 +89,26 @@ class JellyfinApi(private val prefs: Prefs) {
             .header("Accept", "application/json")
             .method(method, if (method == "GET") null else rb)
             .build()
-        val request = http.newCall(req)
-        timeoutSeconds?.let { request.timeout().timeout(it, TimeUnit.SECONDS) }
-        request.execute().use { resp ->
-            val text = resp.body?.string() ?: ""
-            if (!resp.isSuccessful) {
-                val msg = when (resp.code) {
-                    401 -> "Wrong username or password"
-                    404 -> "Not found"
-                    502, 503, 504 -> "The server is temporarily unavailable (${resp.code}). Please try again later."
-                    else -> "Server error ${resp.code}"
+        suspend fun executeRead(): String {
+            val request = http.newCall(req)
+            timeoutSeconds?.let { request.timeout().timeout(it, TimeUnit.SECONDS) }
+            return request.readResponse { resp ->
+                val text = resp.body?.string() ?: ""
+                if (!resp.isSuccessful) {
+                    val msg = when (resp.code) {
+                        401 -> "Wrong username or password"
+                        404 -> "Not found"
+                        502, 503, 504 -> "The server is temporarily unavailable (${resp.code}). Please try again later."
+                        else -> "Server error ${resp.code}"
+                    }
+                    throw ApiException(msg, resp.code)
                 }
-                throw ApiException(msg, resp.code)
+                text
             }
-            text
         }
+        if (method == "GET" && (path.startsWith("/Users/") || path.startsWith("/Shows/NextUp"))) {
+            reads.get(Triple(url, tokenOverride, timeoutSeconds)) { executeRead() }
+        } else executeRead()
     }
 
     /** Raw call for plugin APIs: returns the HTTP status and body instead of throwing on errors */
@@ -110,7 +125,7 @@ class JellyfinApi(private val prefs: Prefs) {
             .header("Accept", "application/json")
             .method(method, if (method == "GET") null else rb)
             .build()
-        (if (once) onceHttp else slowHttp).newCall(req).execute().use { resp -> resp.code to (resp.body?.string() ?: "") }
+        (if (once) onceHttp else slowHttp).newCall(req).readResponse { resp -> resp.code to (resp.body?.string() ?: "") }
     }
 
     /**
@@ -291,7 +306,7 @@ class JellyfinApi(private val prefs: Prefs) {
     }
 
     suspend fun resume(): List<Item> = getItems(
-        "/Users/$userId/Items/Resume?Limit=20&MediaTypes=Video&Fields=$fields$imgParams"
+        "/Users/$userId/Items/Resume?Limit=20&MediaTypes=Video&EnableTotalRecordCount=false&Fields=$fields$imgParams"
     )
 
     suspend fun nextUp(): List<Item> = getItems(
@@ -315,7 +330,7 @@ class JellyfinApi(private val prefs: Prefs) {
 
     // Home catalogs use the signed-in user's Jellyfin permissions and real item IDs.
     private suspend fun homeItems(types: String, sort: String, limit: Int, extra: String = ""): List<Item> =
-        getItems("/Users/$userId/Items?IncludeItemTypes=$types&Recursive=true&SortBy=$sort&SortOrder=Descending&Limit=$limit&Fields=$fields$imgParams$extra")
+        getItems("/Users/$userId/Items?IncludeItemTypes=$types&Recursive=true&SortBy=$sort&SortOrder=Descending&EnableTotalRecordCount=false&Limit=$limit&Fields=$fields$imgParams$extra")
             .filter { it.id.isNotBlank() }.distinctBy { it.id }
 
     suspend fun homeRecentMovies(): List<Item> = homeItems("Movie", "DateCreated", 24)
@@ -347,11 +362,13 @@ class JellyfinApi(private val prefs: Prefs) {
         val seeds = homeItems("Movie,Episode,Series", "DatePlayed", 12, "&IsPlayed=true")
             .map { if (it.isEpisode) it.seriesId ?: it.id else it.id }.distinct().take(4)
         val results = mutableListOf<Item>()
-        for (seed in seeds) {
-            try {
-                results += similar(seed).filter { !it.played && it.type in setOf("Movie", "Series") }
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { /* One failed seed must not hide the other picks. */ }
+        for (pair in seeds.chunked(2)) {
+            results += coroutineScope {
+                pair.map { seed -> async {
+                    optionalDiscovery { similar(seed).filter { !it.played && it.type in setOf("Movie", "Series") } }
+                } }.flatMap { it.await() }
+            }
+            if (results.distinctBy { it.id }.size >= 24) break
         }
         return results.distinctBy { it.id }.take(24)
     }
@@ -384,7 +401,7 @@ class JellyfinApi(private val prefs: Prefs) {
                 .header("Accept", "application/json").build()
             val call = http.newCall(request)
             call.timeout().timeout(8, TimeUnit.SECONDS)
-            val ids = call.execute().use { response ->
+            val ids = call.readResponse { response ->
                 if (!response.isSuccessful) throw IOException("Chart unavailable")
                 val data = JSONArray(response.body?.string() ?: "[]")
                 val pattern = Regex("/title/(tt[0-9]+)")
@@ -406,18 +423,22 @@ class JellyfinApi(private val prefs: Prefs) {
         if (curated.isNotEmpty()) return@coroutineScope curated.take(24)
         val ids = imdbChartIds()
         if (ids.isEmpty()) return@coroutineScope emptyList()
-        val results = ids.chunked(40).map { chunk ->
-            async {
+        val results = mutableMapOf<String, Item>()
+        // Later chart positions cannot displace the first 24 distinct matches.
+        for (chunk in ids.chunked(40)) {
+            try {
                 val query = chunk.joinToString(",") { "imdb.$it" }
                 val data = getObj("/Users/$userId/Items?Recursive=true&IncludeItemTypes=Movie&AnyProviderIdEquals=${enc(query)}&Fields=$fields,ProviderIds$imgParams&Limit=100")
                 val items = data.optJSONArray("Items") ?: JSONArray()
-                (0 until items.length()).mapNotNull { index ->
+                results.putAll((0 until items.length()).mapNotNull { index ->
                     val obj = items.optJSONObject(index) ?: return@mapNotNull null
                     val id = obj.optJSONObject("ProviderIds")?.optString("Imdb").orEmpty()
                     if (id in chunk) id to Item.parse(obj) else null
-                }
-            }
-        }.flatMap { it.await() }.toMap()
+                })
+                if (results.values.distinctBy { it.id }.size >= 24) break
+            } catch (e: CancellationException) { throw e }
+            catch (e: IOException) { if (results.isEmpty()) throw e else break }
+        }
         ids.mapNotNull { results[it] }.distinctBy { it.id }.take(24)
     }
 
@@ -506,12 +527,12 @@ class JellyfinApi(private val prefs: Prefs) {
             .any { lib.name.contains(it, ignoreCase = true) }
 
     private suspend fun discoveryItems(types: String, sort: String, limit: Int, extra: String = "", ascending: Boolean = false): List<Item> =
-        getItems("/Users/$userId/Items?Recursive=true&IncludeItemTypes=$types&SortBy=$sort&SortOrder=${if (ascending) "Ascending" else "Descending"}&Limit=$limit&Fields=$fields,ProviderIds$imgParams$extra")
+        getItems("/Users/$userId/Items?Recursive=true&IncludeItemTypes=$types&SortBy=$sort&SortOrder=${if (ascending) "Ascending" else "Descending"}&Limit=$limit&EnableTotalRecordCount=false&Fields=$fields,ProviderIds$imgParams$extra")
 
-    suspend fun discoverySearch(term: String): List<DiscoverySection> = coroutineScope {
+    suspend fun discoverySearch(term: String, mode: String = "All"): List<DiscoverySection> = coroutineScope {
         val query = "&SearchTerm=${enc(term)}"
-        val main = async { discoveryItems("Movie,Series,Episode", "SortName", 120, query, true) }
-        val libraries = try { libraries() } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        val main = async { if (mode == "Streaming") emptyList() else discoveryItems("Movie,Series,Episode", "SortName", 120, query, true) }
+        val libraries = try { if (mode == "Movies/TV") emptyList() else libraries() } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
         val remote = libraries.filter(::streamingLibrary).map { lib ->
             async {
                 DiscoverySection("source-${lib.id}", lib.name,
