@@ -505,6 +505,29 @@ class JellyfinApi(private val prefs: Prefs) {
     )
 
 
+    /**
+     * Search suggestions only consider titles visible to the signed-in Jellyfin user.
+     * Paginate and cap the inventory so large virtual libraries cannot overwhelm the UI.
+     */
+    suspend fun suggestionCatalog(maxItems: Int = 4000): List<Item> {
+        val result = ArrayList<Item>()
+        val pageSize = 250
+        var offset = 0
+        while (offset < maxItems) {
+            val count = minOf(pageSize, maxItems - offset)
+            val batch = getItems(
+                "/Users/$userId/Items?Recursive=true&IncludeItemTypes=Movie,Series" +
+                    "&SortBy=SortName&SortOrder=Ascending&StartIndex=$offset&Limit=$count" +
+                    "&Fields=Genres&EnableImages=true&ImageTypeLimit=1"
+            )
+            if (batch.isEmpty()) break
+            result.addAll(batch)
+            offset += batch.size
+            if (batch.size < count) break
+        }
+        return result.filter { it.id.isNotBlank() && it.name.isNotBlank() }.distinctBy { it.id }
+    }
+
     // Native discovery uses registered Jellyfin items. Plugin-only entries require
     // the corresponding server plugin API contract and are not fabricated here.
     data class DiscoverySection(val key: String, val title: String, val items: List<Item>)
