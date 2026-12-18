@@ -58,6 +58,8 @@ class WebPlaybackActivity : ComponentActivity() {
     private var activeSource: MegaPlayEmbedSource? = null
     private var startTicks = 0L
     private var latestTicks = 0L
+    private var libraryId = ""
+    private var lastVideoSample = -1L
     private var progressReporter: EmbedProgressReporter? = null
     private var resumeGate = EmbedResumeGate(0)
     private var progressGeneration = 0
@@ -92,6 +94,7 @@ class WebPlaybackActivity : ComponentActivity() {
         val server = app.api.server.toHttpUrlOrNull()
         val profile = app.prefs.activeKey
         val itemId = intent.getStringExtra(EXTRA_ITEM_ID).orEmpty()
+        libraryId = itemId
         val catalog = if (embedMode && itemId.isEmpty()) CatalogEmbeds.sources(
             intent.getStringExtra(EXTRA_KIND).orEmpty(), intent.getStringExtra(EXTRA_PROVIDER_ID).orEmpty(),
             intent.getIntExtra(EXTRA_SEASON, 0), intent.getIntExtra(EXTRA_EPISODE, 0),
@@ -150,6 +153,10 @@ class WebPlaybackActivity : ComponentActivity() {
                     if (video?.ownsPlayback == true) return@addWebMessageListener
                     val progress = EmbedProgress.parse(envelope.optJSONObject("event")?.toString() ?: "")
                         ?: return@addWebMessageListener
+                    val now = SystemClock.elapsedRealtime()
+                    // Prefer the video clock over stale provider messages when both are present.
+                    if (event.optBoolean("novaSample")) lastVideoSample = now
+                    else if (lastVideoSample >= 0 && now - lastVideoSample < 2500L) return@addWebMessageListener
                     nativeProgress?.invoke(progress)
                 }
                 nativeProgress = report@{ progress ->
@@ -160,8 +167,8 @@ class WebPlaybackActivity : ComponentActivity() {
                     }
                     resumeConfirmed = true
                     latestTicks = progress.ticks
-                    if (catalog.isNotEmpty()) return@report
-                    val reporter = progressReporter ?: EmbedProgressReporter(itemId, profile).also {
+                    if (libraryId.isBlank()) return@report
+                    val reporter = progressReporter ?: EmbedProgressReporter(libraryId, profile).also {
                         progressReporter = it
                     }
                     val now = SystemClock.elapsedRealtime()
@@ -210,6 +217,21 @@ class WebPlaybackActivity : ComponentActivity() {
                         }
                         .setNegativeButton("Sources") { _, _ -> openEpisode.performClick() }
                         .show()
+                }
+            })
+            if (embedMode && app.isTv) addView(Button(this@WebPlaybackActivity).apply {
+                text = "Progress"
+                setOnClickListener {
+                    val state = when {
+                        libraryId.isBlank() -> "No unique Jellyfin library match."
+                        !resumeConfirmed -> "No usable playback time yet. Your saved position is protected."
+                        progressReporter?.failed == true -> "Jellyfin did not accept the last update."
+                        else -> "Last measured position: ${latestTicks / 600000000} min ${latestTicks / 10000000 % 60} sec."
+                    }
+                    AlertDialog.Builder(this@WebPlaybackActivity)
+                        .setTitle("Continue Watching")
+                        .setMessage(state)
+                        .setPositiveButton("OK", null).show()
                 }
             })
             addView(close)
@@ -287,7 +309,22 @@ class WebPlaybackActivity : ComponentActivity() {
                         .show()
                 }
                 openEpisode.setOnClickListener { chooseServer() }
-                chooseServer()
+                openEpisode.isEnabled = false
+                lifecycleScope.launch {
+                    val match = try {
+                        if (intent.getStringExtra(EXTRA_KIND) == "movie") withTimeoutOrNull(4000L) {
+                            app.api.catalogMovie(intent.getStringExtra(EXTRA_PROVIDER_ID).orEmpty())
+                        } else null
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { null }
+                    if (closing || isFinishing || app.prefs.activeKey != profile) return@launch
+                    if (match != null) {
+                        libraryId = match.id
+                        latestTicks = if (match.played) 0L else match.playbackPositionTicks.coerceAtLeast(0)
+                    } else message("No unique library match. This session won’t sync.")
+                    openEpisode.isEnabled = true
+                    chooseServer()
+                }
                 return
             }
             openEpisode.setOnClickListener { loadEmbedSources(itemId, autoPlay = false) }
@@ -349,6 +386,7 @@ class WebPlaybackActivity : ComponentActivity() {
         embedStarted = SystemClock.elapsedRealtime()
         if (NovaApp.instance.tvDiagnostics) android.util.Log.d("TVPerf", "embedLoadSinceOpenMs=${embedStarted - openedAt}")
         val requestedTicks = latestTicks
+        lastVideoSample = -1L
         resumeGate = EmbedResumeGate(requestedTicks)
         resumeConfirmed = false
         lastProgressSentAt = 0L
@@ -439,6 +477,8 @@ class WebPlaybackActivity : ComponentActivity() {
         closing = true
         val reporter = progressReporter
         reporter?.stop(latestTicks)
+        if (fallback == null && embedMode && libraryId.isNotBlank() && reporter == null && embedLoaded)
+            message("No playback timestamp received. Continue Watching was unchanged.")
         lifecycleScope.launch {
             if (reporter != null) {
                 val stopped = withTimeoutOrNull(4000L) { reporter.awaitStopped(); true }

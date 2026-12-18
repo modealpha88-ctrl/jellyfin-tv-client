@@ -9,19 +9,20 @@ internal data class EmbedProgress(val ticks: Long, val paused: Boolean, val imme
         fun parse(raw: String): EmbedProgress? {
             if (raw.length > 16384) return null
             val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-            val data = root.optJSONObject("data") ?: root
-            val type = sequenceOf(root, data).flatMap { obj ->
+            val body = root.optJSONObject("data") ?: root
+            val data = body.optJSONObject("data") ?: body
+            val type = sequenceOf(root, body, data).flatMap { obj ->
                 sequenceOf("event", "type", "eventName").map { obj.optString(it) }
             }.map { it.lowercase(Locale.ROOT) }.firstOrNull {
                 it in setOf("timeupdate", "play", "playing", "pause", "seeked", "ended")
             } ?: return null
-            val seconds = data.optDouble("currentTime", Double.NaN)
+            val seconds = data.optDouble("currentTime", body.optDouble("currentTime", root.optDouble("currentTime", Double.NaN)))
             if (!seconds.isFinite() || seconds <= 0 || seconds > 172800) return null
-            val duration = data.optDouble("duration", Double.NaN)
+            val duration = data.optDouble("duration", body.optDouble("duration", root.optDouble("duration", Double.NaN)))
             if (duration.isFinite() && duration > 0 && seconds > duration + 2) return null
             return EmbedProgress(
                 (seconds * 10_000_000).toLong(),
-                type == "pause" || type == "ended" || data.optBoolean("paused"),
+                type == "pause" || type == "ended" || data.optBoolean("paused", body.optBoolean("paused", root.optBoolean("paused"))),
                 type in setOf("play", "playing", "pause", "seeked", "ended"),
             )
         }

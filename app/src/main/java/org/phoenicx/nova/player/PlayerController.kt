@@ -883,7 +883,7 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
         progressJob?.cancel()
         if (src != null && it != null) {
             // fire-and-forget on a detached scope so it survives activity teardown
-            CoroutineScope(Dispatchers.IO).launch { api.reportStopped(it.id, src, ticks) }
+            CoroutineScope(Dispatchers.IO).launch { if (api.reportStopped(it.id, src, ticks).isSuccess) ResumeRefresh.saved() }
         }
         runCatching { session?.release() }
         session = null
