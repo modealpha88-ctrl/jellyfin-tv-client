@@ -63,7 +63,7 @@ internal class InAppVideo(
     }
 
     fun install() {
-        if (TvEngine.current() == TvEngine.EMBED || !origin.startsWith("https://") ||
+        if (!origin.startsWith("https://") ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         try {
             val registration = WebViewCompat.addDocumentStartJavaScript(web, SCRIPT, setOf(origin))
@@ -82,7 +82,7 @@ internal class InAppVideo(
 
     fun receive(event: JSONObject): Boolean {
         if (!event.has("novaVideo")) return false
-        if (dismissed || removeScript == null) return true
+        if (dismissed || removeScript == null || TvEngine.current() == TvEngine.EMBED) return true
         if (event.optString("novaVideo") == "offer" && (!root.isShown || !root.hasWindowFocus())) return true
         when (event.optString("novaVideo")) {
             "offer" -> if (!active) {
@@ -255,6 +255,30 @@ internal class InAppVideo(
   const host = 'https://appassets.androidplatform.net';
   let current, taken = false, skipped = null, timer;
   const send = (action, extra) => parent.postMessage(Object.assign({novaVideo:action}, extra), host);
+  // Observe real video time independently of player takeover. The app-owned
+  // parent checks the sender and origin before accepting these messages.
+  let observed = null, lastSample = -1;
+  function sample(type, v) {
+    if (taken || !v || v !== observed || v.seeking || !Number.isFinite(v.currentTime) ||
+        v.currentTime <= 0 || !Number.isFinite(v.duration) || v.duration < 60 ||
+        v.currentTime > v.duration + 2) return;
+    if (type === 'timeupdate' && Math.abs(v.currentTime - lastSample) < 1) return;
+    lastSample = v.currentTime;
+    parent.postMessage({type, currentTime:v.currentTime, duration:v.duration,
+      paused:v.paused, novaSample:true}, host);
+  }
+  document.addEventListener('playing', e => {
+    const v = e.target;
+    if (taken || !(v instanceof HTMLVideoElement) || !v.isConnected || v.srcObject ||
+        v.clientWidth < innerWidth * .45 || v.paused) return;
+    observed = v;
+    lastSample = -1;
+    sample('playing', v);
+  }, true);
+  for (const type of ['timeupdate','pause','seeked','ended'])
+    document.addEventListener(type, e => sample(type, e.target), true);
+  document.addEventListener('emptied', e => { if (e.target === observed) observed = null; }, true);
+  window.addEventListener('pagehide', () => sample('pause', observed));
   function offer(v) {
     if (!(v instanceof HTMLVideoElement) || !v.isConnected || v.paused || v.ended ||
         v.mediaKeys || v.srcObject || v === skipped || v.muted ||
