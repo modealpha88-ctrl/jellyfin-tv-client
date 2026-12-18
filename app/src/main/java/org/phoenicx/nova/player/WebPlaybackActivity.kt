@@ -1,7 +1,6 @@
 package org.phoenicx.nova.player
 
 import android.app.AlertDialog
-import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -69,6 +68,8 @@ class WebPlaybackActivity : ComponentActivity() {
     private var closing = false
     private var nativeFallback: Intent? = null
     private var browser: WebView? = null
+    private var video: InAppVideo? = null
+    private var nativeProgress: ((EmbedProgress) -> Unit)? = null
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private lateinit var root: FrameLayout
@@ -122,15 +123,8 @@ class WebPlaybackActivity : ComponentActivity() {
                 }
                 return
             }
-            lifecycleScope.launch {
-                val episode = episodeUrl(webHome, itemId)
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(episode.toString())))
-                } catch (_: ActivityNotFoundException) {
-                    message("Update Android System WebView or install a TV browser to open Jellyfin Web.")
-                }
-                finish()
-            }
+            message("Update Android System WebView to open Jellyfin Web in this app.")
+            finish()
             return
         }
         browser = embeddedBrowser
@@ -148,15 +142,25 @@ class WebPlaybackActivity : ComponentActivity() {
                     val envelope = runCatching { JSONObject(message.data ?: "") }.getOrNull()
                         ?: return@addWebMessageListener
                     if (envelope.optInt("generation", -1) != progressGeneration) return@addWebMessageListener
+                    val event = envelope.optJSONObject("event") ?: return@addWebMessageListener
+                    if (event.has("novaVideo")) {
+                        if (fullscreenView == null) video?.receive(event)
+                        return@addWebMessageListener
+                    }
+                    if (video?.ownsPlayback == true) return@addWebMessageListener
                     val progress = EmbedProgress.parse(envelope.optJSONObject("event")?.toString() ?: "")
                         ?: return@addWebMessageListener
-                    if (!resumeGate.accept(progress)) return@addWebMessageListener
+                    nativeProgress?.invoke(progress)
+                }
+                nativeProgress = report@{ progress ->
+                    if (closing || NovaApp.instance.prefs.activeKey != profile) return@report
+                    if (!resumeGate.accept(progress)) return@report
                     if (!resumeConfirmed && app.tvDiagnostics) {
                         android.util.Log.d("TVPerf", "embedFirstProgressMs=${SystemClock.elapsedRealtime() - embedStarted}")
                     }
                     resumeConfirmed = true
                     latestTicks = progress.ticks
-                    if (catalog.isNotEmpty()) return@addWebMessageListener
+                    if (catalog.isNotEmpty()) return@report
                     val reporter = progressReporter ?: EmbedProgressReporter(itemId, profile).also {
                         progressReporter = it
                     }
@@ -234,6 +238,8 @@ class WebPlaybackActivity : ComponentActivity() {
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                video?.release()
+                video = null
                 (view.parent as? FrameLayout)?.removeView(view)
                 view.destroy()
                 browser = null
@@ -244,7 +250,7 @@ class WebPlaybackActivity : ComponentActivity() {
         }
         embeddedBrowser.webChromeClient = object : WebChromeClient() {
             override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-                if (fullscreenView != null) {
+                if (fullscreenView != null || video?.active == true) {
                     callback.onCustomViewHidden()
                     return
                 }
@@ -267,7 +273,7 @@ class WebPlaybackActivity : ComponentActivity() {
         }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (fullscreenView != null) exitFullscreen(layout) else closePlayer()
+                if (video?.active == true) video?.returnToPage(false) else if (fullscreenView != null) exitFullscreen(layout) else closePlayer()
             }
         })
         if (embedMode) {
@@ -315,13 +321,14 @@ class WebPlaybackActivity : ComponentActivity() {
                     if (!autoPlay || !openNativePlayer()) message("MegaPlay has no supported Android embed for this item.")
                     return@launch
                 }
-                if (autoPlay) {
+                if (autoPlay && TvEngine.current() != TvEngine.EMBED) {
                     loadEmbed(sources.first())
                 } else {
                     AlertDialog.Builder(this@WebPlaybackActivity)
                         .setTitle("MegaPlay sources")
                         .setItems(sources.map { it.name }.toTypedArray()) { _, index -> loadEmbed(sources[index]) }
-                        .setNegativeButton("Cancel", null)
+                        .setOnCancelListener { if (!embedLoaded && autoPlay) closePlayer() }
+                        .setNegativeButton("Cancel") { _, _ -> if (!embedLoaded && autoPlay) closePlayer() }
                         .show()
                 }
             } catch (e: MegaPlayPlaybackException) {
@@ -336,6 +343,8 @@ class WebPlaybackActivity : ComponentActivity() {
 
     private fun loadEmbed(source: MegaPlayEmbedSource) {
         if (closing) return
+        video?.release()
+        video = null
         activeSource = source
         embedStarted = SystemClock.elapsedRealtime()
         if (NovaApp.instance.tvDiagnostics) android.util.Log.d("TVPerf", "embedLoadSinceOpenMs=${embedStarted - openedAt}")
@@ -380,6 +389,20 @@ class WebPlaybackActivity : ComponentActivity() {
               referrerpolicy="no-referrer" allow="fullscreen; autoplay; picture-in-picture" allowfullscreen></iframe></body>
             </html>
         """.trimIndent()
+        if (bridgeAvailable && NovaApp.instance.isTv) browser?.let { document ->
+            val origin = source.url.newBuilder().encodedPath("/").query(null).fragment(null)
+                .build().toString().trimEnd('/')
+            video = InAppVideo(root, document, origin, "megaplay-frame", { show ->
+                toolbar.removeCallbacks(hideToolbar)
+                if (!show) {
+                    toolbar.visibility = View.GONE
+                    surface.hidePointer()
+                } else if (!closing && !isDestroyed) focusToolbar()
+            }) { ms, paused, ended ->
+                if (generation == progressGeneration && ms in 1..172800000L)
+                    nativeProgress?.invoke(EmbedProgress(ms * 10000L, paused, paused || ended))
+            }.also { it.install() }
+        }
         browser?.loadDataWithBaseURL(EMBED_ORIGIN, page, "text/html", "UTF-8", null)
         embedLoaded = true
         focusWebPage()
@@ -401,12 +424,18 @@ class WebPlaybackActivity : ComponentActivity() {
 
     private fun openNativePlayer(): Boolean {
         val fallback = nativeFallback ?: return false
+        // Release the active document before starting Media3.
+        browser?.stopLoading()
+        browser?.loadUrl("about:blank")
+        browser?.onPause()
         closePlayer(fallback)
         return true
     }
 
     private fun closePlayer(fallback: Intent? = null) {
         if (closing) return
+        video?.release()
+        video = null
         closing = true
         val reporter = progressReporter
         reporter?.stop(latestTicks)
@@ -483,7 +512,8 @@ class WebPlaybackActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (!::surface.isInitialized) return super.dispatchKeyEvent(event)
+        if (video?.key(event) == true) return true
+        if (video?.ownsPlayback == true || !::surface.isInitialized) return super.dispatchKeyEvent(event)
         val toolbarFocused = fullscreenView == null && toolbar.hasFocus()
         if (embedMode && fullscreenView == null && event.keyCode == KeyEvent.KEYCODE_MENU) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -529,6 +559,7 @@ class WebPlaybackActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        video?.pause()
         if (embedMode && ::toolbar.isInitialized) {
             toolbar.removeCallbacks(hideToolbar)
             surface.hidePointer()
@@ -546,6 +577,8 @@ class WebPlaybackActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        video?.release()
+        video = null
         progressReporter?.stop(latestTicks)
         if (::toolbar.isInitialized) toolbar.removeCallbacks(hideToolbar)
         val callback = fullscreenCallback
