@@ -1,7 +1,7 @@
 package org.phoenicx.nova.player
 
 import org.phoenicx.nova.NovaApp
-import org.phoenicx.nova.data.AnimePlaybackLaunch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal enum class TvEngine(val label: String) {
     AUTO("Automatic"), NATIVE("Native first"), EMBED("Embedded first");
@@ -22,24 +22,21 @@ internal enum class TvEngine(val label: String) {
     }
 }
 
-// Only the public episode page may leave the app. Never pass the launch ticket,
-// WebView's current URL, session headers, or arbitrary query strings.
-private val publicEpisode = Regex(
-    """https://anixo\.buzz/embed/(ani|mal)/[1-9][0-9]*/[0-9]+(?:\.[0-9]+)?"""
-)
-
-internal fun browserEpisode(launch: AnimePlaybackLaunch, now: Long): String? {
-    if (launch.expiresAt <= now || launch.expectedOrigin != "https://anixo.buzz") return null
-    val page = launch.embedUrl.substringBefore('?')
-    if (!publicEpisode.matches(page) || launch.language !in setOf("sub", "dub")) return null
-    if (page.substringAfterLast('/') != launch.episode.stripTrailingZeros().toPlainString()) return null
-    val options = launch.embedUrl.substringAfter('?', "").split('&')
-    val safe = setOf("track=sub", "track=dub", "server=1", "server=2",
-        "autoSkipIntro=0", "autoSkipIntro=1", "autoSkipOutro=0", "autoSkipOutro=1")
-    if ("track=${launch.language}" !in options || options.any { it !in safe } ||
-        options.distinctBy { it.substringBefore('=') }.size != options.size) return null
-    return page + "?" + options.joinToString("&")
+// Never pass iframe pages, blobs, credentials or another origin into Media3.
+internal fun eligibleVideo(raw: String, origin: String): Boolean {
+    if (raw.length !in 1..4096 || origin.isBlank() || !raw.startsWith("$origin/")) return false
+    val url = raw.toHttpUrlOrNull() ?: return false
+    return url.isHttps && url.port == 443 && url.username.isEmpty() && url.password.isEmpty() &&
+        url.fragment == null && origin == "https://" + url.host &&
+        url.encodedPath.substringAfterLast('.').lowercase() in setOf("mp4", "m3u8", "mpd")
 }
+
+internal fun tvVideoMode(playing: Boolean, encrypted: Boolean, tracks: Boolean, direct: Boolean): String =
+    when {
+        !playing || encrypted -> "provider"
+        tracks || !direct -> "controls"
+        else -> "native"
+    }
 
 internal fun manifestMime(url: String): String? {
     val path = url.substringBefore('?').substringBefore('#')

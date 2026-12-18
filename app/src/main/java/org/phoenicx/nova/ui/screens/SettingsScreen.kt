@@ -91,9 +91,9 @@ fun SettingsScreen(nav: Navigator, onSignOut: () -> Unit) {
             if (app.isTv) {
                 var engine by remember(prefs.activeKey) { mutableStateOf(TvEngine.current()) }
                 SettingRow("TV player", when (engine) {
-                    TvEngine.AUTO -> "Use available embeds with Jellyfin fallback. Anime Hub uses its own player."
+                    TvEngine.AUTO -> "Switch compatible videos to the TV player as playback starts."
                     TvEngine.NATIVE -> "Start library items in Jellyfin. Web-only episodes stay embedded."
-                    TvEngine.EMBED -> "Choose a web source before playback when available."
+                    TvEngine.EMBED -> "Keep the provider player and choose a web source when available."
                 }, engine.label) {
                     engine = engine.next()
                     TvEngine.save(engine)

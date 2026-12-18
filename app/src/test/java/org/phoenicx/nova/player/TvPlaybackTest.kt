@@ -1,24 +1,26 @@
 package org.phoenicx.nova.player
 
-import java.math.BigDecimal
 import org.junit.Assert.*
 import org.junit.Test
-import org.phoenicx.nova.data.AnimePlaybackLaunch
 
 class TvPlaybackTest {
-    private val link = "https://anixo.buzz/embed/ani/123/12?track=dub&autoSkipIntro=0&autoSkipOutro=0"
-    private fun route(url: String, now: Long = 1L) = browserEpisode(
-        AnimePlaybackLaunch(123, BigDecimal("12.0"), "dub", url, "https://anixo.buzz", 50L, false), now
-    )
+    @Test fun onlyDirectSameOriginVideoIsEligible() {
+        val origin = "https://anixo.buzz"
+        for (path in listOf("film.mp4", "index.m3u8?quality=1", "manifest.mpd"))
+            assertTrue(eligibleVideo("$origin/$path", origin))
+        for (url in listOf("$origin/embed/ani/1/2?file=movie.mp4", "blob:$origin/movie.mp4",
+            "http://anixo.buzz/a.mp4", "https://anixo.buzz.evil.example/a.mp4",
+            "https://user@anixo.buzz/a.mp4", "$origin:8443/a.mp4", "file:///movie.mp4",
+            "https://127.0.0.1/a.mp4", "$origin/movie.mp4#fragment"))
+            assertFalse(eligibleVideo(url, origin))
+    }
 
-    @Test fun onlyPublicEpisodeLinksLeaveTheApp() {
-        assertEquals(link, route(link))
-        assertEquals("$link&server=2", route("$link&server=2"))
-        assertNull(route(link, 50))
-        for (bad in listOf("$link&ticket=private", "$link#secret", "$link&track=sub",
-            link.replace("buzz", "buzz.example"), link.replace("https:", "http:"),
-            link.replace("dub", "sub"), link.replace("/12?", "/13?"),
-            link.replace("anixo", "user@anixo"), "$link&server=3")) assertNull(route(bad))
+    @Test fun preserveProtectedAndCaptionedVideo() {
+        assertEquals("provider", tvVideoMode(false, false, false, true))
+        assertEquals("provider", tvVideoMode(true, true, false, true))
+        assertEquals("controls", tvVideoMode(true, false, true, true))
+        assertEquals("controls", tvVideoMode(true, false, false, false))
+        assertEquals("native", tvVideoMode(true, false, false, true))
     }
 
     @Test fun detectManifestWithoutConfusingQueryStrings() {
