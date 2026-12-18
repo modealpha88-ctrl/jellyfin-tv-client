@@ -3,7 +3,7 @@ name: Android TV client
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, 'release/tv-v1.0.15']
     tags: ['v*']
   workflow_dispatch:
 
@@ -48,9 +48,9 @@ jobs:
 
   release:
     name: Build and publish tagged release
-    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish signed catalog playback release v1.0.10'))
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/release/tv-v1.0.15' && github.event.head_commit.message == 'Publish signed Jellyfin TV Client v1.0.15'))
     env:
-      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.10' }}
+      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.15' }}
     needs: validate
     runs-on: ubuntu-latest
     permissions:
@@ -101,7 +101,14 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          target_commitish: ${{ github.sha }}
+          target_commitish: 212e31dbb5113248d18a671a0fee1a633f1b0617
+          name: Jellyfin TV Client v1.0.15
+          body: |
+            Android TV playback stays inside Jellyfin. Automatic mode can move compatible playing videos into Media3. Other accessible embedded videos can use remote play, pause and 10-second seeking. Use Back to return to the provider controls.
+
+            Choose Settings → Playback → TV player to change modes. Playback details are available from the Anixo server menu.
+
+            Availability depends on the provider and Android System WebView. A stream that never starts cannot trigger automatic handoff. Skyworth device testing is pending.
           generate_release_notes: true
           files: release-assets/*
       - name: Verify published APK
