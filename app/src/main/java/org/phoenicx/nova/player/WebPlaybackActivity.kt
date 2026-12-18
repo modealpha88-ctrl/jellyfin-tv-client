@@ -315,13 +315,14 @@ class WebPlaybackActivity : ComponentActivity() {
                     if (!autoPlay || !openNativePlayer()) message("MegaPlay has no supported Android embed for this item.")
                     return@launch
                 }
-                if (autoPlay) {
+                if (autoPlay && TvEngine.current() != TvEngine.EMBED) {
                     loadEmbed(sources.first())
                 } else {
                     AlertDialog.Builder(this@WebPlaybackActivity)
                         .setTitle("MegaPlay sources")
                         .setItems(sources.map { it.name }.toTypedArray()) { _, index -> loadEmbed(sources[index]) }
-                        .setNegativeButton("Cancel", null)
+                        .setOnCancelListener { if (!embedLoaded && autoPlay) closePlayer() }
+                        .setNegativeButton("Cancel") { _, _ -> if (!embedLoaded && autoPlay) closePlayer() }
                         .show()
                 }
             } catch (e: MegaPlayPlaybackException) {
@@ -401,6 +402,10 @@ class WebPlaybackActivity : ComponentActivity() {
 
     private fun openNativePlayer(): Boolean {
         val fallback = nativeFallback ?: return false
+        // Release the active document before starting Media3.
+        browser?.stopLoading()
+        browser?.loadUrl("about:blank")
+        browser?.onPause()
         closePlayer(fallback)
         return true
     }

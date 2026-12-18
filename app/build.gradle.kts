@@ -28,8 +28,8 @@ android {
         }
         minSdk = 24
         targetSdk = 36
-        versionCode = 16
-        versionName = "1.0.13"
+        versionCode = 17
+        versionName = "1.0.14"
         // One app for TV and phone: "leanback" (TV) is not required, so phones and tablets can install it too.
         manifestPlaceholders["leanbackRequired"] = "false"
     }
@@ -46,6 +46,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (providers.gradleProperty("tvSideBySide").orNull != "true") {
+                applicationIdSuffix = ".tvtest"
+            }
+            versionNameSuffix = "-test"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -97,6 +103,7 @@ dependencies {
     val media3 = "1.9.0"
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
+    implementation("androidx.media3:media3-exoplayer-dash:$media3")
     implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.media3:media3-session:$media3")
     implementation("androidx.media3:media3-datasource-okhttp:$media3")

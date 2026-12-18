@@ -55,6 +55,8 @@ class AnimePlaybackActivity : ComponentActivity() {
     private lateinit var back: Button
     private lateinit var syncButton: Button
     private lateinit var serverButton: Button
+    private var currentLaunch: AnimePlaybackLaunch? = null
+    private val failures = java.util.ArrayDeque<String>()
     private var preferredSource = "auto"
     private var recoveryJob: Job? = null
     private lateinit var retry: Button
@@ -180,13 +182,77 @@ class AnimePlaybackActivity : ComponentActivity() {
         // These are initial server preferences. Anixo can switch again inside the iframe.
         val choices = listOf("auto", "sora", "zozo")
         android.app.AlertDialog.Builder(this)
-            .setTitle("Reopen this episode on Anixo")
-            .setItems(arrayOf("Automatic", "Sora", "Zozo")) { _, index ->
+            .setTitle("Anixo playback")
+            .setItems(arrayOf("Automatic", "Sora", "Zozo", "Open in BrowseHere", "Playback details")) { _, index ->
+                if (index == choices.size) {
+                    confirmBrowser()
+                    return@setItems
+                }
+                if (index == choices.size + 1) {
+                    showDetails()
+                    return@setItems
+                }
                 preferredSource = choices[index]
                 resolvePlayback()
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun recordFailure(code: String) {
+        if (failures.size >= 5) failures.removeFirst()
+        failures.addLast(code)
+    }
+
+    private fun showDetails() {
+        val version = WebViewCompat.getCurrentWebViewPackage(this)?.versionName ?: "Unknown"
+        val recent = failures.joinToString("\n").ifEmpty { "No resource errors reported" }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Playback details")
+            .setMessage("Anixo · WebView $version\nInitial preference: $preferredSource\n" +
+                "Recent request errors (may include unrelated resources)\n$recent")
+            .setPositiveButton("Reload") { _, _ -> resolvePlayback() }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun confirmBrowser() {
+        val source = currentLaunch
+        if (source == null || !playbackApi.isCurrentSession()) {
+            showStatus("Reload this episode before opening BrowseHere.")
+            return
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Open in BrowseHere?")
+            .setMessage("BrowseHere will receive the public episode link and may save it in history. " +
+                "Choose the server again there. External playback cannot update Jellyfin progress.")
+            .setPositiveButton("Open") { _, _ ->
+                if (source !== currentLaunch || closing || !playbackApi.isCurrentSession()) return@setPositiveButton
+                val page = browserEpisode(source, System.currentTimeMillis())
+                if (page == null) {
+                    showStatus("The episode link is unavailable or expired. Reload and try again.")
+                    retry.visibility = View.VISIBLE
+                    return@setPositiveButton
+                }
+                val open = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(page))
+                    .setPackage("com.tcl.browser")
+                    .addCategory(Intent.CATEGORY_BROWSABLE)
+                try {
+                    startActivity(open)
+                } catch (_: android.content.ActivityNotFoundException) {
+                    showStatus("BrowseHere is unavailable. Install it or choose another server.")
+                    return@setPositiveButton
+                } catch (_: SecurityException) {
+                    showStatus("This device could not open BrowseHere.")
+                    return@setPositiveButton
+                }
+                // End this session so the iframe cannot continue playing behind BrowseHere.
+                reporter?.finish()
+                disposePlayer()
+                showStatus("External playback does not sync. Retry to reopen the embedded player.")
+                retry.visibility = View.VISIBLE
+                restart.visibility = View.GONE
+                retry.requestFocus()
+            }.setNegativeButton("Cancel", null).show()
     }
 
     private fun resolvePlayback() {
@@ -249,6 +315,8 @@ class AnimePlaybackActivity : ComponentActivity() {
             return false
         }
         player = browser
+        currentLaunch = launch
+        failures.clear()
         if (app.isTv && applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             browser.post { android.util.Log.d("TVAudioSync", "engine=anime hardwareAccelerated=${browser.isHardwareAccelerated}") }
         }
@@ -279,19 +347,21 @@ class AnimePlaybackActivity : ComponentActivity() {
                 request.isForMainFrame || request.url.scheme !in setOf("https", "about", "blob")
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (view === player) recordFailure("WebView error ${error.errorCode}")
                 if (view === player && request.url.toString() == launch.embedUrl) {
                     failPlayer("Anixo could not be reached. Try again.")
                 }
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (view === player) recordFailure("HTTP ${response.statusCode}")
                 if (view === player && request.url.toString() == launch.embedUrl) {
                     failPlayer("Anixo could not open this episode. Try again.")
                 }
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                failPlayer("The web player closed. Try again.")
+                if (view === player) failPlayer("The web player closed. Try again.")
                 return true
             }
         }
@@ -364,7 +434,7 @@ class AnimePlaybackActivity : ComponentActivity() {
             if (recoveryJob == null) recoveryJob = lifecycleScope.launch {
                 delay(5000)
                 if (activeGeneration == generation && !closing) {
-                    showStatus("Playback stalled. Press Menu to change the Anixo server or retry.")
+                    showStatus("Playback stalled. Choose Anixo server to retry or open BrowseHere.")
                     retry.visibility = View.VISIBLE
                 }
             }
@@ -467,6 +537,7 @@ class AnimePlaybackActivity : ComponentActivity() {
 
     private fun disposePlayer() {
         if (::syncButton.isInitialized) syncButton.visibility = View.GONE
+        currentLaunch = null
         generation++
         recoveryJob?.cancel()
         recoveryJob = null

@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.clip
 import org.phoenicx.nova.NovaApp
+import org.phoenicx.nova.player.TvEngine
 import org.phoenicx.nova.ui.Navigator
 import org.phoenicx.nova.ui.Screen
 import org.phoenicx.nova.ui.components.FocusSurface
@@ -87,6 +88,17 @@ fun SettingsScreen(nav: Navigator, onSignOut: () -> Unit) {
             ProfileCard(prefs.userName ?: "—", prefs.server) { nav.push(Screen.Profiles) }
 
             SectionLabel("Playback")
+            if (app.isTv) {
+                var engine by remember(prefs.activeKey) { mutableStateOf(TvEngine.current()) }
+                SettingRow("TV player", when (engine) {
+                    TvEngine.AUTO -> "Use available embeds with Jellyfin fallback. Anime Hub uses its own player."
+                    TvEngine.NATIVE -> "Start library items in Jellyfin. Web-only episodes stay embedded."
+                    TvEngine.EMBED -> "Choose a web source before playback when available."
+                }, engine.label) {
+                    engine = engine.next()
+                    TvEngine.save(engine)
+                }
+            }
             SettingRow(
                 "Direct play only",
                 "Always play the original file. Turn off to let the server transcode if a file won't play",

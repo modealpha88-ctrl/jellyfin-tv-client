@@ -483,6 +483,7 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
                     .setMediaId(itemId)
                     .apply {
                         when {
+                            manifestMime(src.url) != null -> setMimeType(manifestMime(src.url))
                             src.url.contains(".m3u8", ignoreCase = true) -> setMimeType(MimeTypes.APPLICATION_M3U8)
                             src.isTranscoding -> setMimeType(MimeTypes.VIDEO_MP2T)
                         }
