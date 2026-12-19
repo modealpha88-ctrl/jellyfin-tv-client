@@ -3,7 +3,7 @@ name: Android TV client
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, 'release/tv-v1.0.16']
     tags: ['v*']
   workflow_dispatch:
 
@@ -48,9 +48,9 @@ jobs:
 
   release:
     name: Build and publish tagged release
-    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish signed catalog playback release v1.0.10'))
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/release/tv-v1.0.16' && github.event.head_commit.message == 'Publish signed Jellyfin TV Client v1.0.16' && github.event.before == '6bb02446ff11934655a415f7ca560f82812431b2'))
     env:
-      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.10' }}
+      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.16' }}
     needs: validate
     runs-on: ubuntu-latest
     permissions:
@@ -87,6 +87,20 @@ jobs:
           : "${ANDROID_KEY_PASSWORD:?Missing key password}"
           gradle --no-daemon assembleRelease
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify app/build/outputs/apk/release/app-release.apk
+      - name: Verify production identity and signing continuity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk=app/build/outputs/apk/release/app-release.apk
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          head -1 "$RUNNER_TEMP/badging.txt" | grep -F "package: name='com.modealpha88.jellyfintv' versionCode='19' versionName='1.0.16'"
+          gh release download v1.0.15 --pattern 'Jellyfin-TV-Client-v1.0.15.apk' --dir "$RUNNER_TEMP/previous"
+          signer() { "$tools/apksigner" verify --print-certs "$1" | grep 'certificate SHA-256 digest:'; }
+          prior=$(signer "$RUNNER_TEMP/previous/Jellyfin-TV-Client-v1.0.15.apk")
+          current=$(signer "$apk")
+          test -n "$prior" && test "$prior" = "$current" || exit 1
       - name: Prepare release assets
         shell: bash
         run: |
@@ -101,7 +115,12 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          target_commitish: ${{ github.sha }}
+          target_commitish: 6bb02446ff11934655a415f7ca560f82812431b2
+          name: Jellyfin TV Client v1.0.16
+          body: |
+            This update improves Continue Watching on Android TV. The app can match catalog movies to a unique library item by IMDb or TMDB ID, read timestamps from accessible embedded video, and refresh Home after Jellyfin accepts a playback stop.
+
+            Use Menu → Progress in the TV embedded player to check whether the player is reporting time. Some providers do not expose timestamps. Physical TV verification is pending.
           generate_release_notes: true
           files: release-assets/*
       - name: Verify published APK
