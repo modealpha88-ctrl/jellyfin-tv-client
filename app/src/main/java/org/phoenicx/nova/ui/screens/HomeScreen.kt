@@ -71,6 +71,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withPermit
 import androidx.compose.runtime.snapshotFlow
@@ -189,6 +190,22 @@ class HomeState {
             .sortedBy { order.indexOf(it.key) }
         focusedRow = rows.indexOfFirst { it.key == focused }.coerceAtLeast(0)
         if (rows.isNotEmpty()) loaded = true
+    }
+
+    private var lastResumeRevision = 0L
+
+    suspend fun afterPlayback(revision: Long, onCore: (WatchNext.Snapshot) -> Unit) {
+        if (revision <= lastResumeRevision) return
+        snapshotFlow { refreshing }.first { !it }
+        if (revision <= lastResumeRevision) return
+        val server = api.server
+        val user = api.userId
+        val items = try { api.resume() } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { return }
+        if (server != api.server || user != api.userId) return
+        publish("resume", HomeRow("resume", "Continue Watching", items.distinctBy { it.id }, true, true))
+        lastResumeRevision = revision
+        onCore(WatchNext.Snapshot(server, user, items, rows.firstOrNull { it.key == "next" }?.items.orEmpty()))
     }
 
     suspend fun load(full: Boolean, onCore: (WatchNext.Snapshot) -> Unit = {}) {
@@ -326,6 +343,11 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
         }
         // Search & Add: only when the server has the Torvia plugin and this user may use it
         nav.refreshTorvia()
+    }
+    LaunchedEffect(state) {
+        org.phoenicx.nova.player.ResumeRefresh.revision.collect { revision ->
+            if (revision > 0) state.afterPlayback(revision) { WatchNext.sync(context, it) }
+        }
     }
     LifecycleResumeEffect(state) {
         if (state.loaded) {
