@@ -6,6 +6,12 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      publish_v1017:
+        description: 'Publish the signed v1.0.17 release from main'
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -48,9 +54,11 @@ jobs:
 
   release:
     name: Build and publish tagged release
-    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish signed catalog playback release v1.0.10'))
+    if: >-
+      (github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish signed catalog playback release v1.0.10'))) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_v1017)
     env:
-      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.10' }}
+      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || (github.event_name == 'workflow_dispatch' && 'v1.0.17' || 'v1.0.10') }}
     needs: validate
     runs-on: ubuntu-latest
     permissions:
@@ -67,6 +75,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
+      - name: Verify manual release target
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fx '        versionName = "1.0.17"' app/build.gradle.kts
+          grep -Fx '        versionCode = 20' app/build.gradle.kts
+          if git ls-remote --exit-code --tags origin refs/tags/v1.0.17 >/dev/null; then
+            echo 'v1.0.17 tag already exists; refusing to replace it.'
+            exit 1
+          else
+            test "$?" -eq 2
+          fi
       - name: Decode release keystore
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
