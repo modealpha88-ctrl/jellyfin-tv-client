@@ -175,7 +175,7 @@ class HomeState {
     }
 
     private val failed = mutableSetOf<String>()
-    private var order by mutableStateOf(listOf("resume", "next"))
+    private var order by mutableStateOf(listOf("resume"))
     private data class Catalog(val key: String, val title: String, val request: suspend () -> HomeRow)
 
     private fun publish(key: String, row: HomeRow?) {
@@ -206,17 +206,19 @@ class HomeState {
                 }
                 val core = listOf(
                     catalog("resume", "Continue Watching", true, true) { api.resume() },
-                    catalog("next", "Next Episode", true, true) { api.nextUp() },
+
                 )
                 launch {
                     runRows(core)
                     if (core.none { it.key in failed }) {
                         fun items(key: String) = rows.firstOrNull { it.key == key }?.items.orEmpty()
-                        onCore(WatchNext.Snapshot(server, user, items("resume"), items("next")))
+                        try { onCore(WatchNext.Snapshot(server, user, items("resume"), api.nextUp())) }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { /* Keep the system launcher snapshot on outage. */ }
                     }
                 }
                 if (refreshAll || "hero" in failed) launch {
-                    progressive(listOf<suspend () -> List<Item>>({ fetch { api.featured(12) } })) { _, items ->
+                    progressive(listOf<suspend () -> List<Item>>({ fetch { api.homeCatalog("hero").take(12) } })) { _, items ->
                         if (items == null) failed += "hero" else {
                             failed -= "hero"
                             featured = items
@@ -226,18 +228,16 @@ class HomeState {
                     }
                 }
                 val catalogs = listOf(
-                    catalog("live", "Live TV · Channels", true, true) { api.homeLiveChannels() },
-                    catalog("christmas", "Christmas Movies", true) { api.homeChristmas() },
-                    catalog("recent-tv", "Recently Added TV Shows") { api.homeRecentShows() },
-                    catalog("picks", "Top Picks for You", true) { api.homeTopPicks() },
-                    catalog("top-movies", "Top 10 Movies by Community Rating") { api.homeTopRated("Movie") },
-                    catalog("top-shows", "Top 10 TV Shows by Community Rating") { api.homeTopRated("Series") },
-                    catalog("new-movies", "New Movie Releases", true) { api.homeNewReleases("Movie") },
-                    catalog("recent-movies", "Recently Added Movies") { api.homeRecentMovies() },
-                    catalog("new-episodes", "New Episodes", true, true) { api.homeNewReleases("Episode") },
-                    catalog("imdb250", "IMDb Top 250") { api.homeImdbTop250() },
-                    catalog("watch-again", "Watch Again", true, true) { api.homeWatchAgain() },
-                    catalog("fav", "My Favorites") { api.favorites() },
+                    catalog("m", "Trending Movies") { api.homeCatalog("m") },
+                    catalog("s", "Trending TV Shows") { api.homeCatalog("s") },
+                    catalog("new", "New Movie Releases") { api.homeCatalog("new") },
+                    catalog("episodes", "Latest TV Episodes", true) { api.homeCatalog("episodes") },
+                    catalog("picks", "Recommended for You") { api.homeTopPicks() },
+                    catalog("anime", "Popular Anime") { api.homeCatalog("anime") },
+                    catalog("stream", "Recently Added to Streaming") { api.homeCatalog("stream") },
+                    catalog("watchlist", "My Watchlist") { api.homeWatchlist() },
+                    catalog("franchises", "Franchise Collections", true) { api.homeCatalog("franchises") },
+                    catalog("genres", "Genre Collections", true) { api.homeCatalog("genres") },
                 )
                 val reloadLibraries = refreshAll || "libraries" in failed
                 val libraries = launch {
@@ -260,8 +260,7 @@ class HomeState {
                 runRows(page)
                 if (tv && loaded) pagingReady = true
                 libraries.join()
-                val extra = libsCache.filter { it.collectionType !in setOf("movies", "tvshows", "boxsets", "livetv") }
-                    .map { lib -> catalog("latest-${lib.id}", "Recently Added · ${lib.name}") { api.latest(lib.id) } }
+                val extra = emptyList<Catalog>()
                 order = (core + catalogs + extra).map { it.key }
                 rows = rows.filter { it.key in order }
                 if (tv) {
@@ -275,7 +274,7 @@ class HomeState {
                     pagingReady = true
                 } else runRows(extra.filter { refreshAll || it.key in failed || rows.none { row -> row.key == it.key } })
             }
-            if (!loaded && failed.containsAll(listOf("resume", "next", "hero"))) {
+            if (!loaded && failed.containsAll(listOf("resume", "hero"))) {
                 error = "Couldn't reach your server"
             } else {
                 loaded = true
@@ -295,6 +294,27 @@ private const val HERO_INTERVAL_MS = 10000
 fun HomeScreen(nav: Navigator, state: HomeState) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var group by remember { mutableStateOf<String?>(null) }
+    group?.let { key ->
+        androidx.compose.ui.window.Dialog(onDismissRequest = { group = null }) {
+            var members by remember(key) { mutableStateOf<List<Item>?>(null) }
+            LaunchedEffect(key) {
+                members = try { api.homeCatalog(key) } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { emptyList() }
+            }
+            androidx.compose.foundation.layout.Column(Modifier.background(Color(0xff12161d)).padding(20.dp)) {
+                Text(key.drop(2), color = Color.White)
+                if (members.isNullOrEmpty()) Text(if (members == null) "Loading…" else "Collection unavailable", color = Color.White)
+                LazyRow {
+                    itemsIndexed(members.orEmpty()) { _, film ->
+                        PosterCard(film, onClick = { group = null; nav.push(Screen.Detail(film.id)) },
+                            width = UiScale.posterWidth, showTitle = true)
+                    }
+                }
+                NovaButton("Close", onClick = { group = null })
+            }
+        }
+    }
     val fromNav = remember { nav.focusNavOnEnter }
 
     if (NovaApp.instance.isTv) LaunchedEffect(state) { state.loadNearViewport() }
@@ -499,7 +519,7 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
                             Spacer(Modifier.height(24.dp))
                         }
                     }
-                    val playbackRows = state.rows.takeWhile { it.key == "resume" || it.key == "next" }.size
+                    val playbackRows = state.rows.takeWhile { it.key == "resume" }.size
                     for (rowIndex in 0..state.rows.size) {
                         if (rowIndex == playbackRows) {
                             item(key = "home-search") {
@@ -518,7 +538,8 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
                             cardRequester = cardRequester,
                             onRowFocused = { heroArea = false; state.heroMode = false },
                             onClick = { item ->
-                                if (row.playOnClick) Launcher.play(context, scope, item)
+                                if (row.key in setOf("genres", "franchises")) group = item.collectionType
+                                else if (row.playOnClick) Launcher.play(context, scope, item)
                                 else nav.push(Screen.Detail(item.id))
                             },
                         )

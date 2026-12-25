@@ -334,6 +334,19 @@ class JellyfinApi(private val prefs: Prefs, tvDiagnostics: Boolean = false) {
         getItems("/Users/$userId/Items?IncludeItemTypes=$types&Recursive=true&SortBy=$sort&SortOrder=Descending&EnableTotalRecordCount=false&Limit=$limit&Fields=$fields$imgParams$extra")
             .filter { it.id.isNotBlank() }.distinctBy { it.id }
 
+    suspend fun homeCatalog(key: String): List<Item> {
+        val response = getObj("/HomeCatalog/" + enc(key))
+        val groups = response.optJSONArray("Groups")
+        return response.optJSONArray("Items").items().mapIndexed { i, item ->
+            if (key == "genres" || key == "franchises") {
+                val group = groups?.optString(i).orEmpty()
+                item.copy(name = group.drop(2), collectionType = group)
+            } else item
+        }
+    }
+
+    suspend fun homeWatchlist() = homeItems("Movie,Series", "DateCreated", 60, "&Filters=Likes")
+
     suspend fun homeRecentMovies(): List<Item> = homeItems("Movie", "DateCreated", 24)
 
     suspend fun homeRecentShows(): List<Item> =
