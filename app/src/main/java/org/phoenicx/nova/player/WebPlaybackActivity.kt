@@ -1,7 +1,6 @@
 package org.phoenicx.nova.player
 
 import android.app.AlertDialog
-import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -59,6 +58,8 @@ class WebPlaybackActivity : ComponentActivity() {
     private var activeSource: MegaPlayEmbedSource? = null
     private var startTicks = 0L
     private var latestTicks = 0L
+    private var libraryId = ""
+    private var lastVideoSample = -1L
     private var progressReporter: EmbedProgressReporter? = null
     private var resumeGate = EmbedResumeGate(0)
     private var progressGeneration = 0
@@ -69,6 +70,8 @@ class WebPlaybackActivity : ComponentActivity() {
     private var closing = false
     private var nativeFallback: Intent? = null
     private var browser: WebView? = null
+    private var video: InAppVideo? = null
+    private var nativeProgress: ((EmbedProgress) -> Unit)? = null
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private lateinit var root: FrameLayout
@@ -91,6 +94,7 @@ class WebPlaybackActivity : ComponentActivity() {
         val server = app.api.server.toHttpUrlOrNull()
         val profile = app.prefs.activeKey
         val itemId = intent.getStringExtra(EXTRA_ITEM_ID).orEmpty()
+        libraryId = itemId
         val catalog = if (embedMode && itemId.isEmpty()) CatalogEmbeds.sources(
             intent.getStringExtra(EXTRA_KIND).orEmpty(), intent.getStringExtra(EXTRA_PROVIDER_ID).orEmpty(),
             intent.getIntExtra(EXTRA_SEASON, 0), intent.getIntExtra(EXTRA_EPISODE, 0),
@@ -122,15 +126,8 @@ class WebPlaybackActivity : ComponentActivity() {
                 }
                 return
             }
-            lifecycleScope.launch {
-                val episode = episodeUrl(webHome, itemId)
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(episode.toString())))
-                } catch (_: ActivityNotFoundException) {
-                    message("Update Android System WebView or install a TV browser to open Jellyfin Web.")
-                }
-                finish()
-            }
+            message("Update Android System WebView to open Jellyfin Web in this app.")
+            finish()
             return
         }
         browser = embeddedBrowser
@@ -148,16 +145,30 @@ class WebPlaybackActivity : ComponentActivity() {
                     val envelope = runCatching { JSONObject(message.data ?: "") }.getOrNull()
                         ?: return@addWebMessageListener
                     if (envelope.optInt("generation", -1) != progressGeneration) return@addWebMessageListener
+                    val event = envelope.optJSONObject("event") ?: return@addWebMessageListener
+                    if (event.has("novaVideo")) {
+                        if (fullscreenView == null) video?.receive(event)
+                        return@addWebMessageListener
+                    }
+                    if (video?.ownsPlayback == true) return@addWebMessageListener
                     val progress = EmbedProgress.parse(envelope.optJSONObject("event")?.toString() ?: "")
                         ?: return@addWebMessageListener
-                    if (!resumeGate.accept(progress)) return@addWebMessageListener
+                    val now = SystemClock.elapsedRealtime()
+                    // Prefer the video clock over stale provider messages when both are present.
+                    if (event.optBoolean("novaSample")) lastVideoSample = now
+                    else if (lastVideoSample >= 0 && now - lastVideoSample < 2500L) return@addWebMessageListener
+                    nativeProgress?.invoke(progress)
+                }
+                nativeProgress = report@{ progress ->
+                    if (closing || NovaApp.instance.prefs.activeKey != profile) return@report
+                    if (!resumeGate.accept(progress)) return@report
                     if (!resumeConfirmed && app.tvDiagnostics) {
                         android.util.Log.d("TVPerf", "embedFirstProgressMs=${SystemClock.elapsedRealtime() - embedStarted}")
                     }
                     resumeConfirmed = true
                     latestTicks = progress.ticks
-                    if (catalog.isNotEmpty()) return@addWebMessageListener
-                    val reporter = progressReporter ?: EmbedProgressReporter(itemId, profile).also {
+                    if (libraryId.isBlank()) return@report
+                    val reporter = progressReporter ?: EmbedProgressReporter(libraryId, profile).also {
                         progressReporter = it
                     }
                     val now = SystemClock.elapsedRealtime()
@@ -208,6 +219,21 @@ class WebPlaybackActivity : ComponentActivity() {
                         .show()
                 }
             })
+            if (embedMode && app.isTv) addView(Button(this@WebPlaybackActivity).apply {
+                text = "Progress"
+                setOnClickListener {
+                    val state = when {
+                        libraryId.isBlank() -> "No unique Jellyfin library match."
+                        !resumeConfirmed -> "No usable playback time yet. Your saved position is protected."
+                        progressReporter?.failed == true -> "Jellyfin did not accept the last update."
+                        else -> "Last measured position: ${latestTicks / 600000000} min ${latestTicks / 10000000 % 60} sec."
+                    }
+                    AlertDialog.Builder(this@WebPlaybackActivity)
+                        .setTitle("Continue Watching")
+                        .setMessage(state)
+                        .setPositiveButton("OK", null).show()
+                }
+            })
             addView(close)
         }
         if (!embedMode) layout.addView(toolbar)
@@ -234,6 +260,8 @@ class WebPlaybackActivity : ComponentActivity() {
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                video?.release()
+                video = null
                 (view.parent as? FrameLayout)?.removeView(view)
                 view.destroy()
                 browser = null
@@ -244,7 +272,7 @@ class WebPlaybackActivity : ComponentActivity() {
         }
         embeddedBrowser.webChromeClient = object : WebChromeClient() {
             override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-                if (fullscreenView != null) {
+                if (fullscreenView != null || video?.active == true) {
                     callback.onCustomViewHidden()
                     return
                 }
@@ -267,7 +295,7 @@ class WebPlaybackActivity : ComponentActivity() {
         }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (fullscreenView != null) exitFullscreen(layout) else closePlayer()
+                if (video?.active == true) video?.returnToPage(false) else if (fullscreenView != null) exitFullscreen(layout) else closePlayer()
             }
         })
         if (embedMode) {
@@ -281,7 +309,22 @@ class WebPlaybackActivity : ComponentActivity() {
                         .show()
                 }
                 openEpisode.setOnClickListener { chooseServer() }
-                chooseServer()
+                openEpisode.isEnabled = false
+                lifecycleScope.launch {
+                    val match = try {
+                        if (intent.getStringExtra(EXTRA_KIND) == "movie") withTimeoutOrNull(4000L) {
+                            app.api.catalogMovie(intent.getStringExtra(EXTRA_PROVIDER_ID).orEmpty())
+                        } else null
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { null }
+                    if (closing || isFinishing || app.prefs.activeKey != profile) return@launch
+                    if (match != null) {
+                        libraryId = match.id
+                        latestTicks = if (match.played) 0L else match.playbackPositionTicks.coerceAtLeast(0)
+                    } else message("No unique library match. This session won’t sync.")
+                    openEpisode.isEnabled = true
+                    chooseServer()
+                }
                 return
             }
             openEpisode.setOnClickListener { loadEmbedSources(itemId, autoPlay = false) }
@@ -315,13 +358,14 @@ class WebPlaybackActivity : ComponentActivity() {
                     if (!autoPlay || !openNativePlayer()) message("MegaPlay has no supported Android embed for this item.")
                     return@launch
                 }
-                if (autoPlay) {
+                if (autoPlay && TvEngine.current() != TvEngine.EMBED) {
                     loadEmbed(sources.first())
                 } else {
                     AlertDialog.Builder(this@WebPlaybackActivity)
                         .setTitle("MegaPlay sources")
                         .setItems(sources.map { it.name }.toTypedArray()) { _, index -> loadEmbed(sources[index]) }
-                        .setNegativeButton("Cancel", null)
+                        .setOnCancelListener { if (!embedLoaded && autoPlay) closePlayer() }
+                        .setNegativeButton("Cancel") { _, _ -> if (!embedLoaded && autoPlay) closePlayer() }
                         .show()
                 }
             } catch (e: MegaPlayPlaybackException) {
@@ -336,10 +380,13 @@ class WebPlaybackActivity : ComponentActivity() {
 
     private fun loadEmbed(source: MegaPlayEmbedSource) {
         if (closing) return
+        video?.release()
+        video = null
         activeSource = source
         embedStarted = SystemClock.elapsedRealtime()
         if (NovaApp.instance.tvDiagnostics) android.util.Log.d("TVPerf", "embedLoadSinceOpenMs=${embedStarted - openedAt}")
         val requestedTicks = latestTicks
+        lastVideoSample = -1L
         resumeGate = EmbedResumeGate(requestedTicks)
         resumeConfirmed = false
         lastProgressSentAt = 0L
@@ -380,6 +427,20 @@ class WebPlaybackActivity : ComponentActivity() {
               referrerpolicy="no-referrer" allow="fullscreen; autoplay; picture-in-picture" allowfullscreen></iframe></body>
             </html>
         """.trimIndent()
+        if (bridgeAvailable && NovaApp.instance.isTv) browser?.let { document ->
+            val origin = source.url.newBuilder().encodedPath("/").query(null).fragment(null)
+                .build().toString().trimEnd('/')
+            video = InAppVideo(root, document, origin, "megaplay-frame", { show ->
+                toolbar.removeCallbacks(hideToolbar)
+                if (!show) {
+                    toolbar.visibility = View.GONE
+                    surface.hidePointer()
+                } else if (!closing && !isDestroyed) focusToolbar()
+            }) { ms, paused, ended ->
+                if (generation == progressGeneration && ms in 1..172800000L)
+                    nativeProgress?.invoke(EmbedProgress(ms * 10000L, paused, paused || ended))
+            }.also { it.install() }
+        }
         browser?.loadDataWithBaseURL(EMBED_ORIGIN, page, "text/html", "UTF-8", null)
         embedLoaded = true
         focusWebPage()
@@ -401,15 +462,23 @@ class WebPlaybackActivity : ComponentActivity() {
 
     private fun openNativePlayer(): Boolean {
         val fallback = nativeFallback ?: return false
+        // Release the active document before starting Media3.
+        browser?.stopLoading()
+        browser?.loadUrl("about:blank")
+        browser?.onPause()
         closePlayer(fallback)
         return true
     }
 
     private fun closePlayer(fallback: Intent? = null) {
         if (closing) return
+        video?.release()
+        video = null
         closing = true
         val reporter = progressReporter
         reporter?.stop(latestTicks)
+        if (fallback == null && embedMode && libraryId.isNotBlank() && reporter == null && embedLoaded)
+            message("No playback timestamp received. Continue Watching was unchanged.")
         lifecycleScope.launch {
             if (reporter != null) {
                 val stopped = withTimeoutOrNull(4000L) { reporter.awaitStopped(); true }
@@ -483,7 +552,8 @@ class WebPlaybackActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (!::surface.isInitialized) return super.dispatchKeyEvent(event)
+        if (video?.key(event) == true) return true
+        if (video?.ownsPlayback == true || !::surface.isInitialized) return super.dispatchKeyEvent(event)
         val toolbarFocused = fullscreenView == null && toolbar.hasFocus()
         if (embedMode && fullscreenView == null && event.keyCode == KeyEvent.KEYCODE_MENU) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -529,6 +599,7 @@ class WebPlaybackActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        video?.pause()
         if (embedMode && ::toolbar.isInitialized) {
             toolbar.removeCallbacks(hideToolbar)
             surface.hidePointer()
@@ -546,6 +617,8 @@ class WebPlaybackActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        video?.release()
+        video = null
         progressReporter?.stop(latestTicks)
         if (::toolbar.isInitialized) toolbar.removeCallbacks(hideToolbar)
         val callback = fullscreenCallback

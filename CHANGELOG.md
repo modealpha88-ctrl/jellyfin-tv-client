@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.17
+
+- Synchronize Home catalogs with the server, with genre and franchise collections and a watchlist.
+- Remove the Next Episode row from Home while retaining Android TV launcher synchronization.
+- Preserve the v1.0.16 embedded playback, native handoff, and Continue Watching progress fixes.
+- Requires live server and physical TV verification.
+
 ## 1.0.13
 
 - On Android TV, the Anime Hub player keeps the Anixo iframe open during provider errors and allows a replacement stream to start without a second Play gesture.

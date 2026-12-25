@@ -457,5 +457,5 @@ private fun CatalogPlayControls(entry: HubRemote) {
     NovaButton("Play · Choose server", primary = true) {
         WebPlaybackActivity.startCatalog(context, entry.kind, entry.providerId, season, episode)
     }
-    Text("External players · Progress won’t sync to Jellyfin", color = Nova.TextDim)
+    Text("Progress requires a matching library movie and a player that reports time.", color = Nova.TextDim)
 }

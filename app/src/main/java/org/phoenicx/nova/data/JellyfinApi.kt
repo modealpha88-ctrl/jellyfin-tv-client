@@ -306,6 +306,14 @@ class JellyfinApi(private val prefs: Prefs, tvDiagnostics: Boolean = false) {
             "&ImageTypes=Backdrop&Fields=$fields$imgParams")
     }
 
+    // Resolve only unambiguous accessible records. Never guess by title or year.
+    internal suspend fun catalogMovie(id: String): Item? {
+        val provider = catalogProvider(id) ?: return null
+        val list = getItems("/Users/$userId/Items?Recursive=true&IncludeItemTypes=Movie" +
+            "&AnyProviderIdEquals=${enc("$provider.$id")}&Fields=ProviderIds&Limit=2&EnableTotalRecordCount=false")
+        return uniqueMovie(id, list)
+    }
+
     suspend fun resume(): List<Item> = getItems(
         "/Users/$userId/Items/Resume?Limit=20&MediaTypes=Video&EnableTotalRecordCount=false&Fields=$fields$imgParams"
     )

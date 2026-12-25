@@ -332,7 +332,7 @@ class PlayerActivity : ComponentActivity() {
             sel?.mediaSourceId?.let { i.putExtra(EXTRA_SOURCE, it) }
             sel?.audioIndex?.let { i.putExtra(EXTRA_AUDIO, it) }
             sel?.subtitleIndex?.let { i.putExtra(EXTRA_SUB, it) }
-            if (NovaApp.instance.isTv && !sync) {
+            if (NovaApp.instance.isTv && !sync && TvEngine.current() != TvEngine.NATIVE) {
                 WebPlaybackActivity.startDefault(context, itemId, startTicks, i)
             } else {
                 context.startActivity(i)

@@ -55,6 +55,8 @@ class AnimePlaybackActivity : ComponentActivity() {
     private lateinit var back: Button
     private lateinit var syncButton: Button
     private lateinit var serverButton: Button
+    private var video: InAppVideo? = null
+    private val failures = java.util.ArrayDeque<String>()
     private var preferredSource = "auto"
     private var recoveryJob: Job? = null
     private lateinit var retry: Button
@@ -91,7 +93,7 @@ class AnimePlaybackActivity : ComponentActivity() {
         buildView(intent.getStringExtra(EXTRA_TITLE).orEmpty())
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (fullscreenView != null) exitFullscreen() else closePlayer()
+                if (video?.active == true) video?.returnToPage(false) else if (fullscreenView != null) exitFullscreen() else closePlayer()
             }
         })
         if (isSupported(this)) resolvePlayback()
@@ -180,13 +182,33 @@ class AnimePlaybackActivity : ComponentActivity() {
         // These are initial server preferences. Anixo can switch again inside the iframe.
         val choices = listOf("auto", "sora", "zozo")
         android.app.AlertDialog.Builder(this)
-            .setTitle("Reopen this episode on Anixo")
-            .setItems(arrayOf("Automatic", "Sora", "Zozo")) { _, index ->
+            .setTitle("Anixo playback")
+            .setItems(arrayOf("Automatic", "Sora", "Zozo", "Playback details")) { _, index ->
+                if (index == choices.size) {
+                    showDetails()
+                    return@setItems
+                }
                 preferredSource = choices[index]
                 resolvePlayback()
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun recordFailure(code: String) {
+        if (failures.size >= 5) failures.removeFirst()
+        failures.addLast(code)
+    }
+
+    private fun showDetails() {
+        val version = WebViewCompat.getCurrentWebViewPackage(this)?.versionName ?: "Unknown"
+        val recent = failures.joinToString("\n").ifEmpty { "No resource errors reported" }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Playback details")
+            .setMessage("Anixo · WebView $version\n${video?.mode ?: "Provider player"}\nInitial preference: $preferredSource\n" +
+                "Recent request errors (may include unrelated resources)\n$recent")
+            .setPositiveButton("Reload") { _, _ -> resolvePlayback() }
+            .setNegativeButton("Close", null).show()
     }
 
     private fun resolvePlayback() {
@@ -249,6 +271,7 @@ class AnimePlaybackActivity : ComponentActivity() {
             return false
         }
         player = browser
+        failures.clear()
         if (app.isTv && applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             browser.post { android.util.Log.d("TVAudioSync", "engine=anime hardwareAccelerated=${browser.isHardwareAccelerated}") }
         }
@@ -279,25 +302,27 @@ class AnimePlaybackActivity : ComponentActivity() {
                 request.isForMainFrame || request.url.scheme !in setOf("https", "about", "blob")
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (view === player) recordFailure("WebView error ${error.errorCode}")
                 if (view === player && request.url.toString() == launch.embedUrl) {
                     failPlayer("Anixo could not be reached. Try again.")
                 }
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (view === player) recordFailure("HTTP ${response.statusCode}")
                 if (view === player && request.url.toString() == launch.embedUrl) {
                     failPlayer("Anixo could not open this episode. Try again.")
                 }
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                failPlayer("The web player closed. Try again.")
+                if (view === player) failPlayer("The web player closed. Try again.")
                 return true
             }
         }
         browser.webChromeClient = object : WebChromeClient() {
             override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-                if (fullscreenView != null || closing) {
+                if (fullscreenView != null || closing || video?.active == true) {
                     callback.onCustomViewHidden()
                     return
                 }
@@ -334,6 +359,28 @@ class AnimePlaybackActivity : ComponentActivity() {
         }
         surface.addView(browser, FrameLayout.LayoutParams(-1, -1))
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (app.isTv) {
+            video = InAppVideo(root, browser, launch.expectedOrigin, "anime-player", { show ->
+                controls.visibility = if (show) View.VISIBLE else View.GONE
+                if (!show) {
+                    surface.hidePointer()
+                    status.visibility = View.GONE
+                    startupJob?.cancel()
+                    recoveryJob?.cancel()
+                    recoveryJob = null
+                } else if (!closing && player === browser) {
+                    serverButton.requestFocus()
+                }
+            }) { ms, paused, ended ->
+                if (!closing && activeGeneration == generation && playbackApi.isCurrentSession()) {
+                    val type = if (ended) "aniembed:ended" else if (paused) "aniembed:pause" else "aniembed:timeupdate"
+                    val event = JSONObject().put("type", type).put("currentTime", ms / 1000.0).put("paused", paused)
+                    reporter?.acceptTrustedMessage(event.toString(), SystemClock.elapsedRealtime())?.let {
+                        resumeSeconds = it.positionSeconds
+                    }
+                }
+            }.also { it.install() }
+        }
         browser.loadDataWithBaseURL("$BRIDGE_ORIGIN/anime-player/", iframePage(launch, activeGeneration), "text/html", "UTF-8", null)
         browser.requestFocus()
         showResumeHint()
@@ -352,6 +399,11 @@ class AnimePlaybackActivity : ComponentActivity() {
         val envelope = runCatching { JSONObject(data) }.getOrNull() ?: return
         if (envelope.optInt("generation", -1) != activeGeneration) return
         val event = envelope.optJSONObject("event") ?: return
+        if (event.has("novaVideo")) {
+            if (fullscreenView == null) video?.receive(event)
+            return
+        }
+        if (video?.ownsPlayback == true) return
         val type = event.optString("type")
         if (type == "aniembed:error" || type == "error") {
             if (!app.isTv) {
@@ -364,7 +416,7 @@ class AnimePlaybackActivity : ComponentActivity() {
             if (recoveryJob == null) recoveryJob = lifecycleScope.launch {
                 delay(5000)
                 if (activeGeneration == generation && !closing) {
-                    showStatus("Playback stalled. Press Menu to change the Anixo server or retry.")
+                    showStatus("Playback stalled. Choose Anixo server to retry or view playback details.")
                     retry.visibility = View.VISIBLE
                 }
             }
@@ -442,6 +494,8 @@ class AnimePlaybackActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (video?.key(event) == true) return true
+        if (video?.ownsPlayback == true) return super.dispatchKeyEvent(event)
         if (app.isTv && fullscreenView != null && !closing && event.keyCode == KeyEvent.KEYCODE_MENU) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) chooseAnixoServer()
             return true
@@ -467,6 +521,8 @@ class AnimePlaybackActivity : ComponentActivity() {
 
     private fun disposePlayer() {
         if (::syncButton.isInitialized) syncButton.visibility = View.GONE
+        video?.release()
+        video = null
         generation++
         recoveryJob?.cancel()
         recoveryJob = null
@@ -495,6 +551,7 @@ class AnimePlaybackActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        video?.pause()
         reporter?.flushOnPause()
         player?.onPause()
         super.onPause()

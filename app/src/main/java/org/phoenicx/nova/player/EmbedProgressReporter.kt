@@ -17,20 +17,29 @@ internal class EmbedProgressReporter(private val itemId: String, private val pro
         url = "", mediaSourceId = itemId, playSessionId = null,
         isTranscoding = false, externalSubs = emptyList(),
     )
+    var failed = false
+        private set
     private val job = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
         var started = false
         for (update in updates) {
             if (app.prefs.activeKey != profile) break
             if (!started) {
-                app.api.reportStart(itemId, source, update.ticks)
-                started = true
+                started = app.api.reportStart(itemId, source, update.ticks).isSuccess
+                failed = !started
             }
             if (update.stop) {
-                if (app.prefs.activeKey == profile) app.api.reportStopped(itemId, source, update.ticks)
+                if (app.prefs.activeKey == profile) {
+                    val result = app.api.reportStopped(itemId, source, update.ticks)
+                    if (app.prefs.activeKey == profile) {
+                        failed = result.isFailure
+                        if (failed) android.widget.Toast.makeText(app, "Jellyfin could not save the final playback time.", android.widget.Toast.LENGTH_LONG).show()
+                        else ResumeRefresh.saved()
+                    }
+                }
                 break
             }
             if (app.prefs.activeKey == profile)
-                app.api.reportProgress(itemId, source, update.ticks, update.paused)
+                failed = app.api.reportProgress(itemId, source, update.ticks, update.paused).isFailure
         }
     }
     private var closed = false
