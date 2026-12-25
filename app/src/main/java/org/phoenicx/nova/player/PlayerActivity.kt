@@ -61,6 +61,7 @@ import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material.icons.outlined.SurroundSound
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -340,7 +341,7 @@ class PlayerActivity : ComponentActivity() {
     }
 }
 
-private enum class Panel { None, Subtitles, Audio, Speed, Quick, SubSearch }
+private enum class Panel { None, Subtitles, Audio, AudioSync, Speed, Quick, SubSearch }
 
 @Composable
 private fun PlayerScreen(
@@ -459,6 +460,10 @@ private fun PlayerScreen(
             .background(Color.Black)
             .onPreviewKeyEvent { e ->
                 if (e.type == KeyEventType.KeyDown) lastInput = System.currentTimeMillis()
+                if (panel == Panel.AudioSync && (e.key == Key.DirectionLeft || e.key == Key.DirectionRight)) {
+                    if (e.type == KeyEventType.KeyDown) c.setSyncOptions(c.audioSync.step(if (e.key == Key.DirectionLeft) -1 else 1))
+                    return@onPreviewKeyEvent true
+                }
                 val isOk = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
                 // OK held down: open the quick options (and don't also press the button under the highlight)
                 if (isOk && c.error == null) {
@@ -735,6 +740,8 @@ private fun PlayerScreen(
                     onPick = { next -> panel = next },
                     onInfo = { panel = Panel.None; overlay = true; showInfo = !showInfo },
                     onDone = { panel = Panel.None })
+            } else if (panel == Panel.AudioSync) {
+                AudioSyncPanel(c)
             } else if (panel == Panel.Speed) {
                 SpeedPanel(c, onDone = { panel = Panel.None })
             } else if (panel == Panel.SubSearch) {
@@ -849,6 +856,7 @@ private fun Overlay(
         ) {
             RoundIcon(Icons.Outlined.ClosedCaption, "Subtitles") { onPanel(Panel.Subtitles) }
             RoundIcon(Icons.Outlined.SurroundSound, "Audio") { onPanel(Panel.Audio) }
+            if (NovaApp.instance.isTv) RoundIcon(Icons.Outlined.Sync, "Audio Sync", active = c.audioSync.ms != 0) { onPanel(Panel.AudioSync) }
             RoundIcon(Icons.Outlined.Speed, "Speed", active = c.speed != 1f) { onPanel(Panel.Speed) }
             val ctx = androidx.compose.ui.platform.LocalContext.current
             RoundIcon(Icons.Outlined.AspectRatio, "Screen size", active = c.videoFit != 0) {
@@ -1377,12 +1385,52 @@ private fun BoxScope.SwipeSeekLabel(target: Long, delta: Long, duration: Long) {
 
 /** Remote: hold OK (or press Menu) for these */
 @Composable
+private fun AudioSyncPanel(c: PlayerController) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(80); runCatching { first.requestFocus() } }
+    val s = c.audioSync
+    fun state(enabled: Boolean) = if (enabled) "On" else "Off"
+    val rows = buildList<Pair<String, () -> Unit>> {
+        add("Audio earlier   −50 ms" to { c.setSyncOptions(s.step(-1)) })
+        add("Audio later   +50 ms" to { c.setSyncOptions(s.step(1)) })
+        add("Reset offset to 0 ms" to { c.setSyncOptions(s.reset()) })
+        add("PCM stereo · ${state(s.stereo)}" to { c.setSyncOptions(s.copy(stereo = !s.stereo)) })
+        add("Prefer software audio · ${state(s.software)}" to { c.setSyncOptions(s.copy(software = !s.software)) })
+        if (!s.stereo && !s.software) {
+            add("Allow passthrough · ${state(s.pass)}" to { c.setSyncOptions(s.copy(pass = !s.pass)) })
+            if (s.pass && android.os.Build.VERSION.SDK_INT >= 29) {
+                add("Allow offload · ${state(s.offload)}" to { c.setSyncOptions(s.copy(offload = !s.offload)) })
+            }
+        }
+    }
+    Column(Modifier.fillMaxHeight().width(400.dp).background(Nova.Bg.copy(alpha = .97f)).padding(24.dp)) {
+        Text("Audio Sync · ${s.ms} ms", style = NovaType.Title, color = Nova.Text)
+        Text("Hold ← or → to adjust. If voices lag, try earlier.", style = NovaType.Caption, color = Nova.Text)
+        Spacer(Modifier.height(12.dp))
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(rows.size) { i ->
+                FocusSurface(onClick = rows[i].second, modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp), focusedScale = 1.02f,
+                    focusRequester = if (i == 0) first else null) { focused ->
+                    Text(rows[i].first, style = NovaType.Button, color = Nova.Text,
+                        modifier = Modifier.fillMaxWidth().background(if (focused) Nova.Cyan.copy(alpha = .30f) else Color(0x14FFFFFF)).padding(12.dp))
+                }
+            }
+        }
+        Text(if (s.stereo || s.software) "Decoded audio disables passthrough and offload."
+            else "Output changes briefly restart playback. Availability depends on the track and TV.",
+            style = NovaType.Caption, color = Nova.Text)
+    }
+}
+
+@Composable
 private fun QuickPanel(c: PlayerController, showInfo: Boolean, onPick: (Panel) -> Unit, onInfo: () -> Unit, onDone: () -> Unit) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(80); runCatching { first.requestFocus() } }
     val rows = buildList<Triple<ImageVector, String, () -> Unit>> {
         add(Triple(Icons.Outlined.ClosedCaption, "Subtitles") { onPick(Panel.Subtitles) })
         add(Triple(Icons.Outlined.SurroundSound, "Audio") { onPick(Panel.Audio) })
+        if (NovaApp.instance.isTv) add(Triple(Icons.Outlined.Sync, "Audio Sync") { onPick(Panel.AudioSync) })
         add(Triple(Icons.Outlined.Speed, "Speed · " + speedLabel(c.speed)) { onPick(Panel.Speed) })
         add(Triple(Icons.Outlined.AspectRatio, "Screen size · " + c.videoFitLabel) { c.cycleFit() })
         if (c.nextEpisode != null) add(Triple(Icons.Filled.SkipNext, "Next episode") { onDone(); c.playNext() })

@@ -78,6 +78,18 @@ class AnimePlaybackProgressTest {
         assertFalse(tracker.awaitingResume)
     }
 
+    @Test fun tvFailoverProtectsProgressUntilPlaybackRecovers() {
+        val tracker = AnimePlaybackProgress(null)
+        tracker.acceptTrustedMessage(event("play", "300"), 0)
+        tracker.protectForFailover()
+        assertNull(tracker.acceptTrustedMessage(event("timeupdate", "35"), 16000))
+        assertNull(tracker.acceptTrustedMessage("""{"type":"aniembed:ended"}""", 17000))
+        assertEquals(BigDecimal("300"), tracker.finalUpdate()?.positionSeconds)
+        assertTrue(tracker.awaitingResume)
+        assertEquals(BigDecimal("301"), tracker.acceptTrustedMessage(event("play", "301"), 18000)?.positionSeconds)
+        assertFalse(tracker.awaitingResume)
+    }
+
     private fun event(type: String, position: String) =
         """{"type":"aniembed:$type","currentTime":$position,"duration":600}"""
 }

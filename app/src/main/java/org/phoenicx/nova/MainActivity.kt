@@ -39,6 +39,15 @@ class MainActivity : ComponentActivity() {
         // Draw behind the system bars and camera cut-out (Android 15+ default), handled with insets
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (NovaApp.instance.tvDiagnostics) {
+            val metrics = TvFrameMetrics()
+            window.addOnFrameMetricsAvailableListener(metrics, android.os.Handler(mainLooper))
+            lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
+                override fun onDestroy(owner: androidx.lifecycle.LifecycleOwner) {
+                    window.removeOnFrameMetricsAvailableListener(metrics)
+                }
+            })
+        }
         org.phoenicx.nova.ui.theme.Lay.update(resources.configuration)
         if (!NovaApp.instance.isTv) {
             requestedOrientation = if (NovaApp.instance.isTablet) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER

@@ -47,9 +47,10 @@ data class PlaybackSource(
 
 data class ExternalSub(val url: String, val language: String?, val title: String, val mime: String, val index: Int = -1)
 
-class JellyfinApi(private val prefs: Prefs) {
+class JellyfinApi(private val prefs: Prefs, tvDiagnostics: Boolean = false) {
 
     val http: OkHttpClient = OkHttpClient.Builder()
+        .apply { if (tvDiagnostics) eventListenerFactory { org.phoenicx.nova.TvNetworkMetrics() } }
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
@@ -332,6 +333,19 @@ class JellyfinApi(private val prefs: Prefs) {
     private suspend fun homeItems(types: String, sort: String, limit: Int, extra: String = ""): List<Item> =
         getItems("/Users/$userId/Items?IncludeItemTypes=$types&Recursive=true&SortBy=$sort&SortOrder=Descending&EnableTotalRecordCount=false&Limit=$limit&Fields=$fields$imgParams$extra")
             .filter { it.id.isNotBlank() }.distinctBy { it.id }
+
+    suspend fun homeCatalog(key: String): List<Item> {
+        val response = getObj("/HomeCatalog/" + enc(key))
+        val groups = response.optJSONArray("Groups")
+        return response.optJSONArray("Items").items().mapIndexed { i, item ->
+            if (key == "genres" || key == "franchises") {
+                val group = groups?.optString(i).orEmpty()
+                item.copy(name = group.drop(2), collectionType = group)
+            } else item
+        }
+    }
+
+    suspend fun homeWatchlist() = homeItems("Movie,Series", "DateCreated", 60, "&Filters=Likes")
 
     suspend fun homeRecentMovies(): List<Item> = homeItems("Movie", "DateCreated", 24)
 

@@ -32,6 +32,7 @@ internal class AnimePlaybackProgress(savedPositionSeconds: BigDecimal?) {
         val event = runCatching { JSONObject(raw) }.getOrNull() ?: return null
         val type = event.optString("type")
         if (type == "aniembed:ended") {
+            if (pendingResume != null) return null
             return latest?.copy(playing = false, ended = true, writeNow = true)?.also { latest = it }
         }
         if (type !in TIMED_EVENTS) return null
@@ -57,6 +58,12 @@ internal class AnimePlaybackProgress(savedPositionSeconds: BigDecimal?) {
         val shouldWrite = lastWrite == null || type == "aniembed:pause" || elapsedMillis - lastWrite >= WRITE_INTERVAL
         if (shouldWrite) lastWriteMillis = elapsedMillis
         return AnimePlaybackUpdate(position, playing, writeNow = shouldWrite).also { latest = it }
+    }
+
+    // A replacement stream can report zero or an ended event from the old source.
+    // Keep the last confirmed position available for a final save during recovery.
+    fun protectForFailover() {
+        latest?.takeUnless { it.ended }?.let { pendingResume = it.positionSeconds }
     }
 
     fun allowRestartFromBeginning() {
@@ -91,6 +98,8 @@ internal class AnimeProfileProgressReporter(
     private val progress = AnimePlaybackProgress(resumeSeconds)
     val hasPlayback: Boolean get() = progress.hasPlayback
     val awaitingResume: Boolean get() = progress.awaitingResume
+    fun protectForFailover() = progress.protectForFailover()
+
     private val pending = Channel<AnimePlaybackUpdate>(Channel.CONFLATED)
     private var closed = false
     private val writer = CoroutineScope(Dispatchers.Main.immediate).launch {

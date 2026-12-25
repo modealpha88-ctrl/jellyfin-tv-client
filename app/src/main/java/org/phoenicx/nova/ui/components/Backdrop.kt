@@ -27,12 +27,11 @@ import org.phoenicx.nova.ui.theme.Nova
 /** Full-bleed cinematic backdrop with slow Ken Burns drift and layered scrims. */
 @Composable
 fun BackdropLayer(url: String?, kenBurns: Boolean, dim: Float, modifier: Modifier = Modifier) {
-    val t = rememberInfiniteTransition(label = "kb")
-    val drift by t.animateFloat(
+    val drift = if (kenBurns) rememberInfiniteTransition(label = "kb").animateFloat(
         1.0f, 1.09f,
         infiniteRepeatable(tween(22_000, easing = LinearEasing), RepeatMode.Reverse),
         label = "drift",
-    )
+    ) else null
     val dimA by animateFloatAsState(dim, tween(500), label = "dim")
 
     if (org.phoenicx.nova.ui.theme.Lay.phone) {
@@ -55,7 +54,7 @@ fun BackdropLayer(url: String?, kenBurns: Boolean, dim: Float, modifier: Modifie
                         AsyncImage(
                             model = u, contentDescription = null, contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize().graphicsLayer {
-                                val s = if (kenBurns) drift else 1.0f
+                                val s = drift?.value ?: 1.0f
                                 scaleX = s; scaleY = s
                             },
                         )
@@ -87,7 +86,7 @@ fun BackdropLayer(url: String?, kenBurns: Boolean, dim: Float, modifier: Modifie
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            val s = if (kenBurns) drift else 1.04f
+                            val s = drift?.value ?: 1.04f
                             scaleX = s; scaleY = s
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.7f, 0.3f)
                         },

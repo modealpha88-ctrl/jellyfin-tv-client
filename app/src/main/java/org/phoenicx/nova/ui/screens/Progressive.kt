@@ -23,3 +23,10 @@ internal suspend fun <T : Any> progressive(
     }
     Unit
 }
+
+// Hero and search occupy two extra slots. Prefetch with two rows left.
+internal fun tvPageSize(remaining: Int, published: Int, lastVisible: Int): Int =
+    if (published == 0 || lastVisible >= published - 1) minOf(remaining, 3) else 0
+
+internal fun tvArtWidth(dp: Int, density: Float, cap: Int): Int =
+    (kotlin.math.ceil(dp * density * 1.05f / 48f).toInt() * 48).coerceIn(48, cap)

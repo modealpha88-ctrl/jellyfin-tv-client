@@ -28,16 +28,18 @@ class NovaApp : Application(), ImageLoaderFactory {
             !pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
     }
 
+    internal val tvDiagnostics by lazy {
+        isTv && applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+    }
+
     override fun onCreate() {
         super.onCreate()
         instance = this
         installCrashLog()
         prefs = Prefs(this)
-        api = JellyfinApi(prefs)
+        api = JellyfinApi(prefs, tvDiagnostics)
         // Checking which formats this device can decode takes a moment; do it now so Play opens faster
         Thread { runCatching { org.phoenicx.nova.player.DeviceProfile.get(false) } }.start()
-        // Warm up the decoder scan in the background so playback starts faster later
-        Thread { runCatching { org.phoenicx.nova.player.DeviceProfile.get() } }.start()
         // Phones: "New on PHOENIXA" notifications come as pushes from the server
         runCatching { org.phoenicx.nova.notify.NewTitles.stopOldChecks(this) }
         runCatching { org.phoenicx.nova.notify.Push.initFromCache(this) }

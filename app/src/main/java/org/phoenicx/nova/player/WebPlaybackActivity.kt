@@ -34,6 +34,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import okhttp3.HttpUrl
@@ -49,8 +52,11 @@ private const val CONTROLS_IDLE_MS = 3500L
 
 /** Hosts either a sandboxed MegaPlay embed or the server's Jellyfin Web client. */
 class WebPlaybackActivity : ComponentActivity() {
+    private val openedAt = SystemClock.elapsedRealtime()
+    private var embedStarted = 0L
     private var embedMode = false
     private var embedLoaded = false
+    private var activeSource: MegaPlayEmbedSource? = null
     private var startTicks = 0L
     private var latestTicks = 0L
     private var progressReporter: EmbedProgressReporter? = null
@@ -101,8 +107,14 @@ class WebPlaybackActivity : ComponentActivity() {
             .query(null)
             .fragment(null)
             .build()
+        // Resolve sources while the main thread initializes WebView. Never prefetch tickets,
+        // catalog-only selections, or authenticated data for another profile.
+        val initialSources = if (app.isTv && embedMode && catalog.isEmpty()) {
+            lifecycleScope.async(Dispatchers.IO) { app.api.megaPlayEmbedSources(itemId) }
+        } else null
         val embeddedBrowser = createBrowser(if (embedMode) "megaplay:$profile" else profile)
         if (embeddedBrowser == null) {
+            initialSources?.cancel()
             if (embedMode) {
                 if (!openNativePlayer()) {
                     message("Update Android System WebView to use the MegaPlay player.")
@@ -122,6 +134,9 @@ class WebPlaybackActivity : ComponentActivity() {
             return
         }
         browser = embeddedBrowser
+        if (app.isTv && applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            embeddedBrowser.post { android.util.Log.d("TVAudioSync", "engine=web setupMs=${SystemClock.elapsedRealtime() - openedAt} hardwareAccelerated=${embeddedBrowser.isHardwareAccelerated}") }
+        }
         if (embedMode) {
             bridgeAvailable = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
             if (bridgeAvailable) {
@@ -136,6 +151,9 @@ class WebPlaybackActivity : ComponentActivity() {
                     val progress = EmbedProgress.parse(envelope.optJSONObject("event")?.toString() ?: "")
                         ?: return@addWebMessageListener
                     if (!resumeGate.accept(progress)) return@addWebMessageListener
+                    if (!resumeConfirmed && app.tvDiagnostics) {
+                        android.util.Log.d("TVPerf", "embedFirstProgressMs=${SystemClock.elapsedRealtime() - embedStarted}")
+                    }
                     resumeConfirmed = true
                     latestTicks = progress.ticks
                     if (catalog.isNotEmpty()) return@addWebMessageListener
@@ -172,6 +190,24 @@ class WebPlaybackActivity : ComponentActivity() {
                     setOnClickListener { openNativePlayer() }
                 })
             }
+            if (embedMode && app.isTv) addView(Button(this@WebPlaybackActivity).apply {
+                text = "Audio Sync"
+                setOnClickListener {
+                    val source = activeSource
+                    val canResume = source?.resumeParameter != null && bridgeAvailable
+                    AlertDialog.Builder(this@WebPlaybackActivity)
+                        .setTitle("Audio Sync")
+                        .setMessage("This web player controls both tracks. Reload or switch sources to restart its clock. " +
+                            (if (canResume) "Resume depends on the provider." else "You may need to seek back manually.") +
+                            (if (nativeFallback != null) " For manual timing, try the Jellyfin player if this title is available there." else ""))
+                        .apply {
+                            if (source != null) setPositiveButton("Reload") { _, _ -> loadEmbed(source) }
+                            if (nativeFallback != null) setNeutralButton("Jellyfin player") { _, _ -> openNativePlayer() }
+                        }
+                        .setNegativeButton("Sources") { _, _ -> openEpisode.performClick() }
+                        .show()
+                }
+            })
             addView(close)
         }
         if (!embedMode) layout.addView(toolbar)
@@ -249,7 +285,7 @@ class WebPlaybackActivity : ComponentActivity() {
                 return
             }
             openEpisode.setOnClickListener { loadEmbedSources(itemId, autoPlay = false) }
-            loadEmbedSources(itemId, autoPlay = true)
+            loadEmbedSources(itemId, autoPlay = true, initial = initialSources)
             return
         }
         openEpisode.setOnClickListener {
@@ -266,12 +302,15 @@ class WebPlaybackActivity : ComponentActivity() {
         }
     }
 
-    private fun loadEmbedSources(itemId: String, autoPlay: Boolean) {
+    private fun loadEmbedSources(itemId: String, autoPlay: Boolean,
+        initial: Deferred<List<MegaPlayEmbedSource>>? = null) {
+        val profile = NovaApp.instance.prefs.activeKey
         openEpisode.isEnabled = false
         openEpisode.text = "Loading MegaPlay sources…"
         lifecycleScope.launch {
             try {
-                val sources = NovaApp.instance.api.megaPlayEmbedSources(itemId)
+                val sources = initial?.await() ?: NovaApp.instance.api.megaPlayEmbedSources(itemId)
+                if (closing || profile != NovaApp.instance.prefs.activeKey) return@launch
                 if (sources.isEmpty()) {
                     if (!autoPlay || !openNativePlayer()) message("MegaPlay has no supported Android embed for this item.")
                     return@launch
@@ -286,6 +325,7 @@ class WebPlaybackActivity : ComponentActivity() {
                         .show()
                 }
             } catch (e: MegaPlayPlaybackException) {
+                if (closing || profile != NovaApp.instance.prefs.activeKey) return@launch
                 if (!autoPlay || !openNativePlayer()) message(e.message ?: "Could not load MegaPlay sources.")
             } finally {
                 openEpisode.text = "MegaPlay sources"
@@ -296,6 +336,9 @@ class WebPlaybackActivity : ComponentActivity() {
 
     private fun loadEmbed(source: MegaPlayEmbedSource) {
         if (closing) return
+        activeSource = source
+        embedStarted = SystemClock.elapsedRealtime()
+        if (NovaApp.instance.tvDiagnostics) android.util.Log.d("TVPerf", "embedLoadSinceOpenMs=${embedStarted - openedAt}")
         val requestedTicks = latestTicks
         resumeGate = EmbedResumeGate(requestedTicks)
         resumeConfirmed = false
@@ -510,7 +553,9 @@ class WebPlaybackActivity : ComponentActivity() {
         fullscreenView = null
         callback?.onCustomViewHidden()
         browser?.let {
-            (it.parent as? FrameLayout)?.removeView(it)
+            (it.parent as? android.view.ViewGroup)?.removeView(it)
+            it.stopLoading()
+            it.webChromeClient = null
             it.destroy()
         }
         browser = null

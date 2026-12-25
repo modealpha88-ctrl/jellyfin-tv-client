@@ -63,21 +63,21 @@ fun FocusSurface(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val isFocused by interaction.collectIsFocusedAsState()
-    val pressed by interaction.collectIsPressedAsState()
+
     // TV: highlight follows the remote's focus. Phone: highlight while the finger is down.
     val tv = org.phoenicx.nova.NovaApp.instance.isTv
-    val focused = if (tv) isFocused else pressed
+    val focused = if (tv) isFocused else interaction.collectIsPressedAsState().value
     val scale by animateFloatAsState(
         if (focused) focusedScale else 1f,
         androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 420f), label = "scale",
     )
+    val shared = LocalGlass.current
+    val useShared = tv && decorate && shared != null
     // 0..1: how much of the glass effect is showing (fades in and out)
-    val glass by animateFloatAsState(if (focused) 1f else 0f, tween(220, easing = FastOutSlowInEasing), label = "glass")
+    val glass by animateFloatAsState(if (focused && decorate && !useShared) 1f else 0f, tween(220, easing = FastOutSlowInEasing), label = "glass")
     // The glare that sweeps across once each time it gets focus
     val glare = remember { androidx.compose.animation.core.Animatable(-1f) }
     // TV main screens: one shared glass pane glides to whatever is highlighted (drawn on top of the screen)
-    val shared = LocalGlass.current
-    val useShared = tv && decorate && shared != null
     val token = remember { Any() }
     // Where this card is on screen (kept up to date, so the glass knows where to go the moment it's highlighted)
     val lastBounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
