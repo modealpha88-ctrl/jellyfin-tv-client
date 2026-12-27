@@ -111,7 +111,7 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
     }
 
     private fun ticketSource(media: MediaItem) = DefaultMediaSourceFactory(context)
-        .setDataSourceFactory(OkHttpDataSource.Factory(api.http))
+        .setDataSourceFactory(OkHttpDataSource.Factory(api.http).setContentTypePredicate { acceptsMediaResponse(it) })
         .createMediaSource(media)
 
     /** Rebuilt once with the app's own (FFmpeg) audio decoders if the device's decoder crashes. */
@@ -216,7 +216,7 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
             )
         }
         // All video requests carry the Jellyfin token as a header (works with Jellyfin 10.11+)
-        val http = OkHttpDataSource.Factory(api.http)
+        val http = OkHttpDataSource.Factory(api.http).setContentTypePredicate { acceptsMediaResponse(it) }
             .setDefaultRequestProperties(
                 mapOf(
                     "Authorization" to api.authHeader(),
@@ -516,6 +516,18 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                if (e is org.phoenicx.nova.data.EmbedRequired) {
+                    if (currentId != itemId) return@launch
+                    buffering = false
+                    if (startPaused || SyncPlay.inGroup || context !is PlayerActivity) {
+                        error = "Open this title outside SyncPlay with the embedded player."
+                    } else if (!context.isFinishing && !context.isDestroyed) {
+                        // No native fallback intent here. A failed lookup cannot loop back.
+                        WebPlaybackActivity.start(context, itemId, embed = true, startTicks = startTicks)
+                        context.finish()
+                    }
+                    return@launch
+                }
                 if (megaPlayExternal) {
                     val message = (e as? MegaPlayPlaybackException)?.message
                         ?: "Could not start the MegaPlay external stream."

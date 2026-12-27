@@ -46,3 +46,10 @@ internal fun manifestMime(url: String): String? {
         else -> null
     }
 }
+
+// Some provider URLs look like media but return an HTML error or login page.
+internal fun acceptsMediaResponse(value: String?): Boolean =
+    when (value.orEmpty().substringBefore(';').trim().lowercase()) {
+        "text/html", "application/xhtml+xml" -> false
+        else -> true
+    }

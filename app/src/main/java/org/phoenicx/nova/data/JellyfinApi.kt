@@ -652,6 +652,9 @@ class JellyfinApi(private val prefs: Prefs, tvDiagnostics: Boolean = false) {
         val msId = ms.optString("Id")
         val container = ms.optString("Container")
 
+        // Empty registration markers can advertise direct play. Resolve linked files
+        // or browser providers before creating a Media3 request, even in direct-only mode.
+        if (requiresWebResolution(ms)) throw ApiException("Registration requires source lookup", 415)
         val directOk = forceDirect || allowDirect && (ms.optBoolean("SupportsDirectPlay") || ms.optBoolean("SupportsDirectStream"))
         val transcodeUrl = ms.optStringOrNull("TranscodingUrl")
 

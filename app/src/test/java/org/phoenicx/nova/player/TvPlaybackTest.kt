@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TvPlaybackTest {
+    @Test fun rejectHtmlBeforeParsingMedia() {
+        assertFalse(acceptsMediaResponse("Text/HTML; charset=utf-8"))
+        assertFalse(acceptsMediaResponse("application/xhtml+xml"))
+        for (type in listOf("video/mp4", "application/vnd.apple.mpegurl", "text/vtt", "application/octet-stream"))
+            assertTrue(acceptsMediaResponse(type))
+    }
+
     @Test fun onlyDirectSameOriginVideoIsEligible() {
         val origin = "https://anixo.buzz"
         for (path in listOf("film.mp4", "index.m3u8?quality=1", "manifest.mpd"))

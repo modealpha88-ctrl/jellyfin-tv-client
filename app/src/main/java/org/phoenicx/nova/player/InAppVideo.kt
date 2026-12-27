@@ -143,7 +143,7 @@ internal class InAppVideo(
                     throw IOException("Unsupported video origin")
                 chain.proceed(chain.request())
             }.build()
-        val sources = DefaultMediaSourceFactory(OkHttpDataSource.Factory(client))
+        val sources = DefaultMediaSourceFactory(OkHttpDataSource.Factory(client).setContentTypePredicate { acceptsMediaResponse(it) })
         val prefs = context.getSharedPreferences("audio_sync_media3_tv", 0)
         val sync = AudioSync(ms = prefs.getInt("ms", 0).coerceIn(-5000, 5000),
             stereo = prefs.getBoolean("stereo", false), pass = prefs.getBoolean("pass", true),

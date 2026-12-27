@@ -6,6 +6,15 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
 
+internal class EmbedRequired : IOException("This title needs an embedded player.")
+
+internal fun requiresWebResolution(source: JSONObject): Boolean {
+    val container = source.optString("Container").lowercase()
+    return container in setOf("html", "htm", "text/html") ||
+        (container == "disc" && source.optLong("Size", 0) <= 0 &&
+            (source.optJSONArray("MediaStreams")?.length() ?: 0) == 0)
+}
+
 internal class MegaPlayPlaybackException(message: String) : IOException(message)
 internal data class MegaPlayEmbedSource(
     val id: String,
@@ -29,6 +38,7 @@ internal class MegaPlayPlaybackResolver(
     suspend fun resolve(displayItemId: String): String {
         val settings = settings(displayItemId)
         if (!settings.optBoolean("Local")) {
+            if (embeddedSources(settings).isNotEmpty()) throw EmbedRequired()
             throw MegaPlayPlaybackException("MegaPlay does not offer an external stream for this item.")
         }
         val nativeItemId = (settings.opt("NativeSource") as? String)
@@ -43,7 +53,10 @@ internal class MegaPlayPlaybackResolver(
     }
 
     suspend fun embeddedSources(itemId: String): List<MegaPlayEmbedSource> {
-        val settings = settings(itemId)
+        return embeddedSources(settings(itemId))
+    }
+
+    private fun embeddedSources(settings: JSONObject): List<MegaPlayEmbedSource> {
         val devices = settings.optJSONObject("Devices")
         val priority = devices?.optJSONArray("android")
         val rank = priority?.let { list -> (0 until list.length()).associate { list.optString(it) to it } }

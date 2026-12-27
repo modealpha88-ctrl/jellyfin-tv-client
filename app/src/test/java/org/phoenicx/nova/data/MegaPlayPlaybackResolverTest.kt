@@ -6,6 +6,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MegaPlayPlaybackResolverTest {
+    @Test fun rejectEmptyMarkersEvenWhenDirectPlayIsAdvertised() {
+        fun checkSource(json: String) = requiresWebResolution(org.json.JSONObject(json))
+        assertTrue(checkSource("""{"Container":"disc","SupportsDirectPlay":true,"MediaStreams":[],"Size":0}"""))
+        assertTrue(checkSource("""{"Container":"text/html"}"""))
+        assertTrue(!checkSource("""{"Container":"disc","MediaStreams":[{"Type":"Video"}]}"""))
+        assertTrue(!checkSource("""{"Container":"mp4"}"""))
+    }
+
+    @Test fun registeredProviderNeedsEmbedWithoutTicket() = runBlocking {
+        val resolver = MegaPlayPlaybackResolver { method, _ ->
+            assertEquals("GET", method)
+            """{"Local":false,"Managed":false,"Providers":[{"Id":"vidora","Available":true,"Clients":["android"],"Url":"https://example.org/movie/1"}]}"""
+        }
+        assertTrue(runCatching { resolver.resolve(displayed) }.exceptionOrNull() is EmbedRequired)
+    }
+
     private val displayed = "11111111111111111111111111111111"
     private val linked = "22222222222222222222222222222222"
 
