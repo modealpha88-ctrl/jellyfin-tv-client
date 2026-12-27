@@ -76,6 +76,7 @@ class JellyfinApi(private val prefs: Prefs, tvDiagnostics: Boolean = false) {
         baseOverride: String? = null,
         tokenOverride: String? = prefs.token,
         timeoutSeconds: Long? = null,
+        fresh: Boolean = false,
     ): String = withContext(Dispatchers.IO) {
         val url = (baseOverride ?: server) + path
         val rb = when {
@@ -107,7 +108,7 @@ class JellyfinApi(private val prefs: Prefs, tvDiagnostics: Boolean = false) {
                 text
             }
         }
-        if (method == "GET" && (path.startsWith("/Users/") || path.startsWith("/Shows/NextUp"))) {
+        if (!fresh && method == "GET" && (path.startsWith("/Users/") || path.startsWith("/Shows/NextUp"))) {
             reads.get(Triple(url, tokenOverride, timeoutSeconds)) { executeRead() }
         } else executeRead()
     }
@@ -148,8 +149,8 @@ class JellyfinApi(private val prefs: Prefs, tvDiagnostics: Boolean = false) {
     }
 
     private suspend fun getObj(path: String) = JSONObject(call("GET", path))
-    private suspend fun getItems(path: String): List<Item> {
-        val txt = call("GET", path).trim()
+    private suspend fun getItems(path: String, fresh: Boolean = false): List<Item> {
+        val txt = call("GET", path, fresh = fresh).trim()
         return if (txt.startsWith("[")) JSONArray(txt).items()
         else JSONObject(txt).optJSONArray("Items").items()
     }
@@ -314,8 +315,10 @@ class JellyfinApi(private val prefs: Prefs, tvDiagnostics: Boolean = false) {
         return uniqueMovie(id, list)
     }
 
-    suspend fun resume(): List<Item> = getItems(
-        "/Users/$userId/Items/Resume?Limit=20&MediaTypes=Video&EnableTotalRecordCount=false&Fields=$fields$imgParams"
+    // A stop can commit while a previous home request is still in flight.
+    suspend fun resume(afterStop: Boolean = false): List<Item> = getItems(
+        "/Users/$userId/Items/Resume?Limit=20&MediaTypes=Video&EnableTotalRecordCount=false&Fields=$fields$imgParams",
+        fresh = afterStop,
     )
 
     suspend fun nextUp(): List<Item> = getItems(

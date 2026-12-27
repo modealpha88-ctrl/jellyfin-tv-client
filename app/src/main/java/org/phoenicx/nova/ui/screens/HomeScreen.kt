@@ -71,7 +71,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withPermit
 import androidx.compose.runtime.snapshotFlow
@@ -106,7 +106,7 @@ data class HomeRow(
 )
 
 /** Lives for the whole session so Home keeps its place when you come back. */
-class HomeState {
+class HomeState(private val tv: Boolean = NovaApp.instance.isTv) {
     var loaded by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var featured by mutableStateOf<List<Item>>(emptyList())
@@ -128,26 +128,32 @@ class HomeState {
     val retries get() = if (refreshing) emptyList() else order.mapNotNull { key ->
         retryRows[key]?.let { key to it.title }
     }
+    // Only publish a catalog read if a later playback save has not already won.
+    private var lastResumeRevision = 0L
+
     suspend fun retry(key: String) {
         val row = retryRows[key] ?: return
         if (refreshing) return
         refreshing = true
         try {
+            val revision = lastResumeRevision
             progressive(listOf(row.request)) { _, result ->
+                if (key == "resume" && revision != lastResumeRevision) return@progressive
                 publish(key, result)
                 if (result != null) retryRows.remove(key)
             }
         } finally { refreshing = false }
     }
     private suspend fun runRows(batch: List<Catalog>) {
+        val revision = lastResumeRevision
         progressive(batch.map { it.request }) { i, row ->
             val catalog = batch[i]
+            if (catalog.key == "resume" && revision != lastResumeRevision) return@progressive
             publish(catalog.key, row)
             if (row == null) retryRows[catalog.key] = catalog else retryRows.remove(catalog.key)
         }
     }
 
-    private val tv = NovaApp.instance.isTv
     private val lanes = kotlinx.coroutines.sync.Semaphore(4)
     private var pagingReady by mutableStateOf(false)
     private var deferredRows by mutableStateOf<List<Catalog>>(emptyList())
@@ -179,12 +185,25 @@ class HomeState {
     private var order by mutableStateOf(listOf("resume"))
     private data class Catalog(val key: String, val title: String, val request: suspend () -> HomeRow)
 
-    private fun publish(key: String, row: HomeRow?) {
+    private fun publish(key: String, row: HomeRow?, afterStop: Boolean = false) {
         if (row == null) {
             failed += key
             return
         }
         failed -= key
+        if (key == "resume" && row.items.isNotEmpty()) {
+            val previous = rows.firstOrNull { it.key == key }?.items?.firstOrNull()
+            val newest = row.items.first()
+            // LazyRow otherwise anchors the old visible ID, hiding a newly
+            // prepended episode just beyond the left edge of the screen.
+            if (afterStop || previous?.id != newest.id) {
+                rowStates[key]?.requestScrollToItem(0)
+                if (lastFocusKey?.startsWith("resume/") == true) {
+                    lastFocusKey = "resume/${newest.id}"
+                    focusedItem = newest
+                }
+            }
+        }
         val focused = rows.getOrNull(focusedRow)?.key
         rows = (rows.filterNot { it.key == key } + listOfNotNull(row.takeIf { it.items.isNotEmpty() }))
             .sortedBy { order.indexOf(it.key) }
@@ -192,19 +211,27 @@ class HomeState {
         if (rows.isNotEmpty()) loaded = true
     }
 
-    private var lastResumeRevision = 0L
+    internal fun applyPlayback(revision: Long, items: List<Item>): Boolean {
+        if (revision <= lastResumeRevision) return false
+        publish("resume", HomeRow("resume", "Continue Watching", items.distinctBy { it.id }, true, true), afterStop = true)
+        retryRows.remove("resume")
+        lastResumeRevision = revision
+        return true
+    }
 
     suspend fun afterPlayback(revision: Long, onCore: (WatchNext.Snapshot) -> Unit) {
         if (revision <= lastResumeRevision) return
-        snapshotFlow { refreshing }.first { !it }
-        if (revision <= lastResumeRevision) return
         val server = api.server
         val user = api.userId
-        val items = try { api.resume() } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { return }
-        if (server != api.server || user != api.userId) return
-        publish("resume", HomeRow("resume", "Continue Watching", items.distinctBy { it.id }, true, true))
-        lastResumeRevision = revision
+        // Refresh independently of slow discovery rows and Next Up.
+        val items = try { api.resume(afterStop = true) } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                delay(750)
+                if (server != api.server || user != api.userId) return
+                try { api.resume(afterStop = true) } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { return }
+            }
+        if (server != api.server || user != api.userId || !applyPlayback(revision, items)) return
         onCore(WatchNext.Snapshot(server, user, items, rows.firstOrNull { it.key == "next" }?.items.orEmpty()))
     }
 
@@ -229,7 +256,10 @@ class HomeState {
                     runRows(core)
                     if (core.none { it.key in failed }) {
                         fun items(key: String) = rows.firstOrNull { it.key == key }?.items.orEmpty()
-                        try { onCore(WatchNext.Snapshot(server, user, items("resume"), api.nextUp())) }
+                        try {
+                            val next = api.nextUp()
+                            onCore(WatchNext.Snapshot(server, user, items("resume"), next))
+                        }
                         catch (e: CancellationException) { throw e }
                         catch (_: Exception) { /* Keep the system launcher snapshot on outage. */ }
                     }
@@ -345,7 +375,7 @@ fun HomeScreen(nav: Navigator, state: HomeState) {
         nav.refreshTorvia()
     }
     LaunchedEffect(state) {
-        org.phoenicx.nova.player.ResumeRefresh.revision.collect { revision ->
+        org.phoenicx.nova.player.ResumeRefresh.revision.collectLatest { revision ->
             if (revision > 0) state.afterPlayback(revision) { WatchNext.sync(context, it) }
         }
     }
