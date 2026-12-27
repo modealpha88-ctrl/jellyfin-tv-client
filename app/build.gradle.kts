@@ -28,8 +28,8 @@ android {
         }
         minSdk = 24
         targetSdk = 36
-        versionCode = 21
-        versionName = "1.0.18"
+        versionCode = 22
+        versionName = "1.0.19"
         // One app for TV and phone: "leanback" (TV) is not required, so phones and tablets can install it too.
         manifestPlaceholders["leanbackRequired"] = "false"
     }

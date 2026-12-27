@@ -30,7 +30,19 @@ internal class AnimePlaybackProgress(savedPositionSeconds: BigDecimal?) {
     fun acceptTrustedMessage(raw: String, elapsedMillis: Long): AnimePlaybackUpdate? {
         if (raw.length > 4096 || latest?.ended == true) return null
         val event = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-        val type = event.optString("type")
+        // Anixo now emits JW Player events. The TV document script also samples
+        // the video element independently. Both have passed the iframe checks.
+        val rawType = event.optString("type")
+        val sample = event.optBoolean("novaSample")
+        val jw = event.optString("source") == "jwplayer" && event.optString("event") == rawType
+        val type = when {
+            rawType.startsWith("aniembed:") -> rawType
+            !sample && !jw -> return null
+            rawType == "ended" || rawType == "complete" -> "aniembed:ended"
+            rawType == "playing" || rawType == "seeked" -> "aniembed:timeupdate"
+            rawType in setOf("timeupdate", "pause", "play") -> "aniembed:$rawType"
+            else -> return null
+        }
         if (type == "aniembed:ended") {
             if (pendingResume != null) return null
             return latest?.copy(playing = false, ended = true, writeNow = true)?.also { latest = it }
@@ -38,15 +50,17 @@ internal class AnimePlaybackProgress(savedPositionSeconds: BigDecimal?) {
         if (type !in TIMED_EVENTS) return null
         val position = event.number("currentTime") ?: return null
         if (position <= BigDecimal.ZERO || position > MAX_ANIME_POSITION_SECONDS) return null
+        if ((sample || jw) && !event.has("duration")) return null
         if (event.has("duration")) {
             val duration = event.number("duration") ?: return null
             if (duration < position || duration > MAX_ANIME_POSITION_SECONDS) return null
+            if ((sample || jw) && duration < BigDecimal("60")) return null
         }
 
         hasPlayback = true
         val resume = pendingResume
         val previous = latest
-        if (resume != null && position < resume - RESUME_MARGIN) return null
+        if (resume != null && position < resume - minOf(RESUME_MARGIN, resume * BigDecimal("0.5"))) return null
         if (previous != null && position <= RESET_WINDOW && previous.positionSeconds - position > RESET_MARGIN) return null
         pendingResume = null
         val playing = when (type) {

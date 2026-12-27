@@ -141,16 +141,23 @@ fun AnimeHubScreen(nav: Navigator) {
                             publish(i + 1, rail ?: HubRail(key, title, emptyList(), "Catalog timed out"))
                         }
                     }
-                    profile = hubResult { catalog.profile() }.getOrNull()
+                    val profileResult = hubResult { catalog.profile() }
+                    profile = profileResult.getOrNull()
                     val p = profile
                     val resume = if (p != null) {
                         val excluded = p.entries.filter { it.status in setOf("Completed", "Dropped") }.map { it.series }.toSet()
-                        val ids = (p.history.filter { it.started || it.watched }.sortedByDescending { it.updated }.map { it.series } +
+                        val ids = (p.history.filter { it.started || it.watched || it.position?.signum() == 1 }.sortedByDescending { it.updated }.map { it.series } +
                             p.entries.filter { it.status in setOf("Watching", "Rewatching") }.map { it.series })
                             .distinct().filterNot { it in excluded }.take(16)
-                        hubResult { catalog.cards(ids) }.getOrDefault(emptyList())
-                    } else emptyList()
-                    publish(0, HubRail("resume", "Continue Watching", resume))
+                        hubResult {
+                            val byId = catalog.cards(ids).associateBy { it.seriesId }
+                            ids.mapNotNull { id ->
+                                val mark = p.history.filter { it.series == id }.maxByOrNull { it.updated }
+                                byId[id]?.copy(episode = mark?.takeUnless { it.watched }?.episode)
+                            }
+                        }
+                    } else Result.failure(profileResult.exceptionOrNull() ?: IllegalStateException("Profile unavailable"))
+                    publish(0, HubRail("resume", "Continue Watching", resume.getOrDefault(emptyList()), resume.exceptionOrNull()?.message))
                 }
                 "Explore", "Search" -> {
                     if (tab == "Search" && query.trim().length < 2) return@LaunchedEffect
@@ -219,6 +226,23 @@ fun AnimeHubScreen(nav: Navigator) {
             error != null -> CenterMessage("Anime Hub unavailable", error) { NovaButton("Retry", onClick = { refresh++ }) }
             tab == "Home" -> LazyColumn(contentPadding = PaddingValues(start = Lay.side, end = Lay.side, bottom = 60.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp), modifier = Modifier.fillMaxSize()) {
+                val continuing = rails.firstOrNull { it.key == "resume" }
+                item(key = "resume") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionTitle("Continue Watching")
+                        if (continuing == null) Text("Loading saved episodes…", color = Nova.TextDim)
+                        else if (continuing.error != null) NovaButton("Retry Continue Watching", onClick = { refresh++ })
+                        else if (continuing.cards.isEmpty()) Text("Start an episode to see it here.", color = Nova.TextDim)
+                        else LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+                            items(continuing.cards, key = { it.key }) { anime ->
+                                val mark = profile?.resumeMark(anime.seriesId)
+                                if (mark == null) AnimePoster(anime, nav)
+                                else HubPoster(anime.title, anime.poster, "EP ${mark.episode} · ${savedTime(mark.position!!)}",
+                                    { nav.push(Screen.AnimeCatalogDetail(anime)) })
+                            }
+                        }
+                    }
+                }
                 val hero = featured.getOrNull(heroIndex)
                 if (hero != null) item(key = "hero") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -233,7 +257,7 @@ fun AnimeHubScreen(nav: Navigator) {
                         }
                     }
                 }
-                items(rails.filter { it.cards.isNotEmpty() || it.error != null }, key = { it.key }) { rail ->
+                items(rails.filter { it.key != "resume" && (it.cards.isNotEmpty() || it.error != null) }, key = { it.key }) { rail ->
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionTitle(rail.title)
                         if (rail.error != null) Text(rail.error, color = Nova.TextDim)
@@ -348,6 +372,17 @@ fun AnimeCatalogDetailScreen(nav: Navigator, input: HubAnime) {
                         modifier = Modifier.fillMaxWidth().height(if (Lay.phone) 200.dp else 300.dp))
                     Text(anime.title, style = NovaType.Title, color = Nova.Text)
                     Text(listOfNotNull(anime.year, anime.status, anime.score?.let { String.format(Locale.US, "%.1f / 10", it) }).joinToString(" · "), color = Nova.TextDim)
+                    val saved = profile?.resumeMark(id)
+                    if (saved != null && id != null && playbackSupported) {
+                        val ep = detail?.episodes?.firstOrNull { it.number.compareTo(saved.episode) == 0 }
+                        val track = saved.language
+                        if (ep != null && track != null && ((track == "dub" && ep.dub) || (track == "sub" && ep.sub))) {
+                            NovaButton("Resume EP ${saved.episode} · ${track.uppercase()} · ${savedTime(saved.position!!)}", primary = true, onClick = {
+                                if (profileKey != null && profileKey == NovaApp.instance.prefs.activeKey)
+                                    AnimePlaybackActivity.start(context, id, ep.number, track, anime.title, saved.position)
+                            })
+                        }
+                    }
                     Text(anime.genres.joinToString(" · "), color = Nova.TextDim)
                     Text(anime.overview.orEmpty(), color = Nova.Text)
                     if (busy) Text("Loading episodes…", color = Nova.TextDim)
@@ -389,7 +424,7 @@ fun AnimeCatalogDetailScreen(nav: Navigator, input: HubAnime) {
                         Text("Anime Hub playback supports whole episode numbers.", color = Nova.TextDim)
                     }
                     if (id != null && playbackSupported && hasTrack && wholeEpisode) {
-                        if (position != null) Text("Saved at ${savedTime(position)}. Seek to this time in the player.", color = Nova.TextDim)
+                        if (position != null) Text("Saved at ${savedTime(position)}", color = Nova.TextDim)
                         Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             fun play(language: String) {
                                 if (profileKey == null || profileKey != NovaApp.instance.prefs.activeKey) return

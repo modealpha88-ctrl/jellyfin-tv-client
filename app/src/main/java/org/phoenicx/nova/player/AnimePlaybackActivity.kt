@@ -121,6 +121,7 @@ class AnimePlaybackActivity : ComponentActivity() {
             setOnClickListener {
                 reporter?.allowRestartFromBeginning()
                 resumeSeconds = null
+                video?.restartEpisode()
                 showStatus("Play from the beginning in the iframe to replace the saved position.")
                 visibility = View.GONE
                 focusPlayer()
@@ -379,7 +380,7 @@ class AnimePlaybackActivity : ComponentActivity() {
                         resumeSeconds = it.positionSeconds
                     }
                 }
-            }.also { it.install() }
+            }.also { it.install(resumeSeconds?.movePointRight(3)?.toLong() ?: 0L) }
         }
         browser.loadDataWithBaseURL("$BRIDGE_ORIGIN/anime-player/", iframePage(launch, activeGeneration), "text/html", "UTF-8", null)
         browser.requestFocus()
@@ -446,7 +447,7 @@ class AnimePlaybackActivity : ComponentActivity() {
         val saved = resumeSeconds?.toLong()
         if (saved != null && saved > 0 && saved <= 86_400) {
             val time = "%d:%02d".format(java.util.Locale.ROOT, saved / 60, saved % 60)
-            showStatus("Resume: seek to $time in the player. Your saved position stays protected until playback reaches it.")
+            showStatus("Saved at $time. If playback starts earlier, seek to $time to resume.")
             restart.visibility = View.VISIBLE
         } else {
             showStatus("Use Play in the iframe to start the episode.")
@@ -545,7 +546,8 @@ class AnimePlaybackActivity : ComponentActivity() {
         disposePlayer()
         if (playbackApi.isCurrentSession()) active?.finish() else active?.cancel()
         lifecycleScope.launch {
-            if (active != null && withTimeoutOrNull(4000L) { active.awaitFinished(); true } != true) active.cancel()
+            // A slow final PUT can finish in the account-bound writer after the screen closes.
+            if (active != null) withTimeoutOrNull(4000L) { active.awaitFinished() }
             finish()
         }
     }

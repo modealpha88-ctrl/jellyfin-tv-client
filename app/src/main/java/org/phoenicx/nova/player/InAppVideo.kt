@@ -62,11 +62,12 @@ internal class InAppVideo(
         root.postDelayed(hideHint, 3000)
     }
 
-    fun install() {
+    fun install(resumeMs: Long = 0) {
         if (!origin.startsWith("https://") ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         try {
-            val registration = WebViewCompat.addDocumentStartJavaScript(web, SCRIPT, setOf(origin))
+            val script = SCRIPT.replace("__RESUME_MS__", resumeMs.coerceIn(0L, 86_400_000L).toString())
+            val registration = WebViewCompat.addDocumentStartJavaScript(web, script, setOf(origin))
             removeScript = { registration.remove() }
         } catch (_: RuntimeException) {
             // Older WebView builds keep their usual provider UI.
@@ -78,6 +79,11 @@ internal class InAppVideo(
         if (url != null) data.put("url", url)
         web.evaluateJavascript("document.getElementById('$frame')?.contentWindow?.postMessage(" +
             "JSON.parse(" + JSONObject.quote(data.toString()) + ")," + JSONObject.quote(origin) + ")", null)
+    }
+
+    fun restartEpisode() {
+        player?.seekTo(0)
+        command("restartEpisode")
     }
 
     fun receive(event: JSONObject): Boolean {
@@ -257,8 +263,18 @@ internal class InAppVideo(
   const send = (action, extra) => parent.postMessage(Object.assign({novaVideo:action}, extra), host);
   // Observe real video time independently of player takeover. The app-owned
   // parent checks the sender and origin before accepting these messages.
-  let observed = null, lastSample = -1;
+  let observed = null, lastSample = -1, resumeAt = __RESUME_MS__ / 1000;
+  function resumeVideo(v) {
+    if (!resumeAt || !v || v.seeking || !Number.isFinite(v.duration) ||
+        v.duration < 60 || resumeAt >= v.duration || v.paused || v.ended) return;
+    if (v.currentTime >= resumeAt) { resumeAt = 0; return; }
+    if (!v.seekable.length) return;
+    const target = resumeAt;
+    resumeAt = 0;
+    try { v.currentTime = target; } catch (_) { /* keep manual seek available */ }
+  }
   function sample(type, v) {
+    if (!taken && v === observed && (type === 'playing' || type === 'timeupdate')) resumeVideo(v);
     if (taken || !v || v !== observed || v.seeking || !Number.isFinite(v.currentTime) ||
         v.currentTime <= 0 || !Number.isFinite(v.duration) || v.duration < 60 ||
         v.currentTime > v.duration + 2) return;
@@ -307,6 +323,11 @@ internal class InAppVideo(
   window.addEventListener('message', e => {
     if (e.source !== parent || e.origin !== host || !e.data || !e.data.tvCommand) return;
     const v = current, cmd = e.data.tvCommand;
+    if (cmd === 'restartEpisode') {
+      resumeAt = 0;
+      if (observed && !taken) observed.currentTime = 0;
+      return;
+    }
     if (!v) return;
     if (cmd === 'take') {
       if (!v.isConnected || v.paused || v.mediaKeys || v.currentSrc !== e.data.url) {

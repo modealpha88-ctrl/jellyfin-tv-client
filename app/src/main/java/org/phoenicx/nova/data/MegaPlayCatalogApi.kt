@@ -25,6 +25,12 @@ data class HubListEntry(val series: Int, val status: String, val favorite: Boole
 data class HubHistory(val series: Int, val episode: BigDecimal, val watched: Boolean, val started: Boolean,
     val language: String?, val position: BigDecimal?, val updated: String)
 data class HubProfile(val entries: List<HubListEntry>, val history: List<HubHistory>, val following: Set<Int>)
+internal fun HubProfile.resumeMark(series: Int?): HubHistory? =
+    history.filter { it.series == series }.maxByOrNull { it.updated }?.takeIf {
+        !it.watched && it.episode.stripTrailingZeros().scale() <= 0 &&
+            it.position != null && it.position >= BigDecimal.ONE && it.position <= BigDecimal("86400")
+    }
+
 data class HubAiring(val aniId: Int, val title: String, val episode: Int, val airingAt: Long, val poster: String?)
 data class HubRemote(val kind: String, val providerId: String, val title: String, val year: String?,
     val poster: String?, val itemId: String?, val source: String)
