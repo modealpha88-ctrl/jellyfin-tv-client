@@ -2,7 +2,6 @@ package org.phoenicx.nova
 
 import kotlinx.coroutines.launch
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -34,7 +33,7 @@ import org.phoenicx.nova.ui.screens.FavoritesScreen
 import org.phoenicx.nova.ui.screens.SettingsScreen
 import org.phoenicx.nova.ui.theme.NovaTheme
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ImmersiveActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Draw behind the system bars and camera cut-out (Android 15+ default), handled with insets
         enableEdgeToEdge()
@@ -55,7 +54,6 @@ class MainActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
-        immersiveOnPhone()
         setContent {
             NovaTheme {
                 androidx.compose.foundation.layout.Box {
@@ -137,11 +135,6 @@ class MainActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         org.phoenicx.nova.ui.theme.Lay.update(newConfig)
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) immersiveOnPhone()
     }
 }
 

@@ -26,7 +26,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
-import androidx.activity.ComponentActivity
+import org.phoenicx.nova.ImmersiveActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
@@ -50,7 +50,7 @@ import java.security.MessageDigest
 private const val CONTROLS_IDLE_MS = 3500L
 
 /** Hosts either a sandboxed MegaPlay embed or the server's Jellyfin Web client. */
-class WebPlaybackActivity : ComponentActivity() {
+class WebPlaybackActivity : ImmersiveActivity() {
     private val openedAt = SystemClock.elapsedRealtime()
     private var embedStarted = 0L
     private var embedMode = false
@@ -289,6 +289,7 @@ class WebPlaybackActivity : ComponentActivity() {
                 root.addView(surface, FrameLayout.LayoutParams(-1, -1))
                 view.requestFocus()
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                restoreImmersiveMode()
             }
 
             override fun onHideCustomView() = exitFullscreen(layout)
@@ -588,6 +589,7 @@ class WebPlaybackActivity : ComponentActivity() {
         fullscreenCallback = null
         callback?.onCustomViewHidden()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        restoreImmersiveMode()
         focusWebPage()
     }
 

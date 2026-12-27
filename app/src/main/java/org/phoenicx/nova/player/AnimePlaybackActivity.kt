@@ -23,10 +23,8 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.activity.ComponentActivity
+import org.phoenicx.nova.ImmersiveActivity
 import androidx.activity.OnBackPressedCallback
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -42,10 +40,9 @@ import org.phoenicx.nova.data.AnimePlaybackException
 import org.phoenicx.nova.data.AnimePlaybackLaunch
 import org.phoenicx.nova.data.AnimePlaybackPreferences
 import org.phoenicx.nova.data.MegaPlayAnimePlaybackApi
-import org.phoenicx.nova.immersiveOnPhone
 
 /** App-owned playback surface for an authenticated Anime Hub launch. */
-class AnimePlaybackActivity : ComponentActivity() {
+class AnimePlaybackActivity : ImmersiveActivity() {
     private val app get() = NovaApp.instance
     private lateinit var playbackApi: MegaPlayAnimePlaybackApi
     private lateinit var root: FrameLayout
@@ -335,7 +332,7 @@ class AnimePlaybackActivity : ComponentActivity() {
                     root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
                 }
                 view.requestFocus()
-                immersiveOnPhone()
+                restoreImmersiveMode()
             }
 
             override fun onHideCustomView() = exitFullscreen()
@@ -483,9 +480,7 @@ class AnimePlaybackActivity : ComponentActivity() {
         fullscreenCallback?.onCustomViewHidden()
         fullscreenCallback = null
         surface.visibility = View.VISIBLE
-        if (!app.isTv) {
-            WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
-        }
+        restoreImmersiveMode()
         focusPlayer()
     }
 

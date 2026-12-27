@@ -13,7 +13,7 @@ import android.graphics.Typeface
 import android.os.Bundle
 import android.view.KeyEvent as AKeyEvent
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
+import org.phoenicx.nova.ImmersiveActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -114,7 +114,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import org.phoenicx.nova.NovaApp
-import org.phoenicx.nova.immersiveOnPhone
 import org.phoenicx.nova.data.Item
 import org.phoenicx.nova.ui.components.FocusSurface
 import org.phoenicx.nova.ui.components.NovaButton
@@ -128,7 +127,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class PlayerActivity : ComponentActivity() {
+class PlayerActivity : ImmersiveActivity() {
 
     private lateinit var controller: PlayerController
 
@@ -140,7 +139,6 @@ class PlayerActivity : ComponentActivity() {
         if (!NovaApp.instance.isTv && !NovaApp.instance.isTablet) {
             requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
-        immersiveOnPhone()
         controller = PlayerController(this)
         val itemId = intent.getStringExtra(EXTRA_ID) ?: return finish()
         val sel = if (intent.hasExtra(EXTRA_SOURCE) || intent.hasExtra(EXTRA_AUDIO) || intent.hasExtra(EXTRA_SUB))
@@ -233,11 +231,6 @@ class PlayerActivity : ComponentActivity() {
         return super.onKeyDown(keyCode, event)
     }
 
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) immersiveOnPhone()
-    }
-
     /** Phones / tablets: pressing Home while a video plays keeps it going in a small floating window */
     private fun pipParams(): android.app.PictureInPictureParams? {
         if (android.os.Build.VERSION.SDK_INT < 26 || NovaApp.instance.isTv) return null
@@ -274,6 +267,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (::controller.isInitialized) controller.inPip = isInPictureInPictureMode
+        if (!isInPictureInPictureMode) restoreImmersiveMode()
     }
 
     override fun onPause() {
