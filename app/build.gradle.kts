@@ -20,7 +20,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-    // Keep the existing Jellyfin TV Client package so upgrades install over the wrapper build.
+    // Keep the existing Silvrflix TV package so upgrades install over the wrapper build.
     applicationId = "com.modealpha88.jellyfintv"
         // Opt-in local test builds coexist with the GitHub-signed production app.
         if (providers.gradleProperty("tvSideBySide").orNull == "true") {
@@ -28,8 +28,8 @@ android {
         }
         minSdk = 24
         targetSdk = 36
-        versionCode = 24
-        versionName = "1.0.21"
+        versionCode = 25
+        versionName = "1.0.22"
         // One app for TV and phone: "leanback" (TV) is not required, so phones and tablets can install it too.
         manifestPlaceholders["leanbackRequired"] = "false"
     }

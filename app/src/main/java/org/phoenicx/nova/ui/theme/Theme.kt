@@ -37,15 +37,15 @@ data class NovaPalette(
     val onFocus: Color = Color(0xFF12152A),
 )
 
-/** All themes. The first is the original cyan & violet look; Phoenix Ember (second) is the default. */
+/** All themes. The first is the original cyan & violet look; Silvrflix Navy (second) is the default. */
 object NovaThemes {
     val all = listOf(
         NovaPalette("Nova", Color(0xFF121522), Color(0xFF0D0F19), Color(0xFF1B2032), Color(0xFF262C44),
             Color(0xFF6CE5F5), Color(0xFFA58BFF), Color(0x332A3A7A), Color(0x22533A8A)),
-        NovaPalette("Phoenix Ember (default)", Color(0xFF181012), Color(0xFF100A0B), Color(0xFF241719), Color(0xFF332022),
-            Color(0xFFFF8A4C), Color(0xFFFFC857), Color(0x337A2A1A), Color(0x228A4A1A),
-            text = Color(0xFFFAF0EC), textDim = Color(0xFFC8B0A9), textFaint = Color(0xFF8A7470),
-            focus = Color(0xFFFFF4EC), onFocus = Color(0xFF2A1210)),
+        NovaPalette("Silvrflix Navy (default)", Color(0xFF0B203D), Color(0xFF061328), Color(0xFF102B4D), Color(0xFF1C4069),
+            Color(0xFF8EC4FF), Color(0xFFD6E9FF), Color(0x334576AB), Color(0x22295D94),
+            text = Color(0xFFF1F6FF), textDim = Color(0xFFBDCFE7), textFaint = Color(0xFF9CB5D4),
+            focus = Color(0xFFEAF5FF), onFocus = Color(0xFF061328)),
         NovaPalette("Midnight Blue", Color(0xFF0C1220), Color(0xFF080C16), Color(0xFF141C30), Color(0xFF1E2842),
             Color(0xFF5AB0FF), Color(0xFF7C8CFF), Color(0x33204A8A), Color(0x22303A8A),
             textDim = Color(0xFFA6B2CC), textFaint = Color(0xFF68748E), focus = Color(0xFFEFF5FF), onFocus = Color(0xFF0C1630)),

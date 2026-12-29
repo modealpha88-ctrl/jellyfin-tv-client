@@ -84,7 +84,7 @@ fun DownloadsScreen(nav: Navigator) {
                     Icon(Icons.Outlined.Lock, null, tint = Nova.Cyan, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        "Downloads are kept privately inside PHOENIXA and play only here, also without internet.",
+                        "Downloads are kept privately inside Silvrflix and play only here, also without internet.",
                         style = NovaType.Label.copy(fontSize = 13.sp), color = Nova.TextDim,
                     )
                 }

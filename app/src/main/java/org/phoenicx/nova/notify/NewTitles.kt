@@ -34,7 +34,7 @@ data class PushTitle(
 )
 
 /**
- * "New on PHOENIXA" notifications (phones and tablets). The server (Torvia) pushes them the moment
+ * "New on Silvrflix" notifications (phones and tablets). The server (Torvia) pushes them the moment
  * something is added, like WhatsApp does, so nothing runs in the background on the phone.
  * Tapping one opens the title.
  */
@@ -98,7 +98,7 @@ object NewTitles {
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle(en.title)
                 .setContentText(en.text)
-                .setSubText("New on PHOENIXA")
+                .setSubText("New on Silvrflix")
                 .setLargeIcon(en.image?.let { loadBitmap(it) })
                 .setContentIntent(openIntent(context, en.openId))
                 .setAutoCancel(true)
@@ -108,11 +108,11 @@ object NewTitles {
         }
         if (entries.size > 1) {
             // Summary that holds them together (and lists the rest when there are many)
-            val style = NotificationCompat.InboxStyle().setSummaryText("New on PHOENIXA")
+            val style = NotificationCompat.InboxStyle().setSummaryText("New on Silvrflix")
             entries.take(7).forEach { style.addLine("${it.title} · ${it.text}") }
             val summary = NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notify)
-                .setContentTitle("${entries.size} new on PHOENIXA")
+                .setContentTitle("${entries.size} new on Silvrflix")
                 .setContentText(entries.joinToString(", ") { it.title })
                 .setStyle(style)
                 .setContentIntent(openIntent(context, null))
@@ -128,7 +128,7 @@ object NewTitles {
     fun showRemoved(context: Context, gone: List<PushTitle>) {
         if (gone.isEmpty()) return
         val nm = NotificationManagerCompat.from(context)
-        // A "New on PHOENIXA" notification still showing for one of these would open a title that's gone
+        // A "New on Silvrflix" notification still showing for one of these would open a title that's gone
         gone.forEach { runCatching { nm.cancel(it.id.hashCode()) } }
         if (!canNotify(context)) return
         channel(context)
@@ -156,7 +156,7 @@ object NewTitles {
         channel(context)
         val n = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notify)
-            .setContentTitle("PHOENIXA notifications work")
+            .setContentTitle("Silvrflix notifications work")
             .setContentText("You'll hear here when new movies and shows are added")
             .setContentIntent(openIntent(context, null))
             .setAutoCancel(true)
@@ -167,7 +167,7 @@ object NewTitles {
     /** A message the server owner wrote (Torvia → Push notifications → Send a message) */
     fun showMessage(context: Context, title: String?, body: String?) {
         val text = body?.trim().orEmpty().take(500)
-        val head = title?.trim().orEmpty().take(80).ifEmpty { "PHOENIXA" }
+        val head = title?.trim().orEmpty().take(80).ifEmpty { "Silvrflix" }
         if (text.isEmpty() || !canNotify(context)) return
         if (Build.VERSION.SDK_INT >= 26) {
             val nm = context.getSystemService(NotificationManager::class.java)

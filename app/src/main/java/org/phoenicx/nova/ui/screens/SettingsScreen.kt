@@ -158,7 +158,7 @@ fun SettingsScreen(nav: Navigator, onSignOut: () -> Unit) {
                 SettingRow(
                     "New movies & shows",
                     when {
-                        blocked -> "Notifications are turned off for PHOENIXA in your phone's settings. Tap to open them."
+                        blocked -> "Notifications are turned off for Silvrflix in your phone's settings. Tap to open them."
                         !notify -> "Get a notification the moment something new is added to your server"
                         push == org.phoenicx.nova.notify.Push.State.NoServer ->
                             "Your server hasn't turned on push notifications yet (Torvia → Push notifications)"
@@ -171,7 +171,7 @@ fun SettingsScreen(nav: Navigator, onSignOut: () -> Unit) {
                     if (notify) "On" else "Off",
                 ) {
                     if (blocked) {
-                        // Allowed in PHOENIXA but blocked by the phone: open the phone's notification settings
+                        // Allowed in Silvrflix but blocked by the phone: open the phone's notification settings
                         runCatching {
                             app.startActivity(
                                 android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -199,7 +199,7 @@ fun SettingsScreen(nav: Navigator, onSignOut: () -> Unit) {
 
             // Only for copies installed from Google Play (sideloaded and Amazon copies don't show it)
             if (fromPlayStore) {
-                SectionLabel("Enjoying PHOENIXA?")
+                SectionLabel("Enjoying Silvrflix?")
                 SettingRow("Rate on Google Play", "A quick rating helps other people find the app", "★ Rate") {
                     val ctx = app
                     val pkg = app.packageName
@@ -223,14 +223,14 @@ fun SettingsScreen(nav: Navigator, onSignOut: () -> Unit) {
             // About: always reachable with the remote (TV) and visible on phones
             SectionLabel("About")
             SettingRow(
-                "PHOENIXA version",
-                "Made with ❤️ by Hanson\n🌐 phoenicx.org",
+                "Silvrflix version",
+                "Based on PHOENIXA by Hanson\nsilvr.devs.surf",
                 version.ifEmpty { "?" } + " ($build)",
                 subCentered = true,
             ) {
                 if (!app.isTv) runCatching {
                     app.startActivity(
-                        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://phoenicx.org"))
+                        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://silvr.devs.surf/"))
                             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
                 }

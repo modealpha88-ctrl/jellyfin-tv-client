@@ -223,7 +223,7 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
                     "X-Emby-Authorization" to api.authHeader(),
                 )
             )
-            .setUserAgent("PHOENIXA/1.4 (Android TV)")
+            .setUserAgent("Silvrflix/1.0.22 (Android TV)")
         // Read-ahead buffer is capped by the app's memory, not just by time. A time-only limit let
         // high-bitrate 4K files fill the memory on Fire TV Sticks and crash the app back to Home.
         val heap = Runtime.getRuntime().maxMemory()

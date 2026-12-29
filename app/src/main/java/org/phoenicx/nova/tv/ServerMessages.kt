@@ -50,7 +50,7 @@ import org.phoenicx.nova.ui.theme.NovaType
 
 /**
  * TVs get no push notifications, so messages from the server owner (Torvia → Push notifications →
- * Send a message) are picked up while PHOENIXA is open, every minute, and shown as a banner at
+ * Send a message) are picked up while Silvrflix is open, every minute, and shown as a banner at
  * the top of the screen. It also appears over a playing movie, without pausing it.
  */
 object ServerMessages {
@@ -100,7 +100,7 @@ object ServerMessages {
             if (firstTime && (sent == null || now - sent > FRESH_MS)) continue
             val text = o.optString("body").trim().take(500)
             if (text.isEmpty()) continue
-            fresh += Msg(id, o.optString("title").trim().take(80).ifEmpty { "PHOENIXA" }, text)
+            fresh += Msg(id, o.optString("title").trim().take(80).ifEmpty { "Silvrflix" }, text)
         }
         // Remember only the last 60, so this never grows
         sp.edit().putString(key, seen.takeLast(60).joinToString(",")).apply()

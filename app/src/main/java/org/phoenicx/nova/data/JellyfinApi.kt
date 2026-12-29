@@ -63,7 +63,7 @@ class JellyfinApi(private val prefs: Prefs, tvDiagnostics: Boolean = false) {
     val isLoggedIn: Boolean get() = !prefs.token.isNullOrEmpty() && !prefs.userId.isNullOrEmpty()
 
     fun authHeader(tok: String? = prefs.token): String {
-        val base = "MediaBrowser Client=\"PHOENIXA\", Device=\"$deviceName\", DeviceId=\"${prefs.deviceId}\", Version=\"$clientVersion\""
+        val base = "MediaBrowser Client=\"Silvrflix\", Device=\"$deviceName\", DeviceId=\"${prefs.deviceId}\", Version=\"$clientVersion\""
         return if (tok.isNullOrEmpty()) base else "$base, Token=\"$tok\""
     }
 
@@ -732,7 +732,7 @@ class JellyfinApi(private val prefs: Prefs, tvDiagnostics: Boolean = false) {
         runCatching { call("POST", "/Sessions/Playing/Stopped", progressBody(itemId, src, ticks, false)) }
 }
 
-/** The app's real version (e.g. 1.17.1), so the server's Devices page shows which PHOENIXA each device runs */
+/** The app's real version (e.g. 1.17.1), so the server's Devices page shows which Silvrflix each device runs */
 val clientVersion: String by lazy {
     val app = org.phoenicx.nova.NovaApp.instance
     runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull()

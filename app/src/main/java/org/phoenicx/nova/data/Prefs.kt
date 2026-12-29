@@ -96,7 +96,7 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putInt("videoFit", v).apply()
 
     var theme: Int
-        get() = sp.getInt("theme", 1) // 1 = Phoenix Ember
+        get() = sp.getInt("theme", 1) // 1 = Silvrflix Navy
         set(v) = sp.edit().putInt("theme", v).apply()
 
     /** This device's id for the active profile (each profile has its own, so signing in another

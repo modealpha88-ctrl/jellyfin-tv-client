@@ -4,9 +4,9 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Phones: "New on PHOENIXA" notifications when titles are added to your server -->
+    <!-- Phones: "New on Silvrflix" notifications when titles are added to your server -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Android TV / Google TV: lets PHOENIXA put your unfinished titles in the home screen's "Continue watching" row -->
+    <!-- Android TV / Google TV: lets Silvrflix put your unfinished titles in the home screen's "Continue watching" row -->
     <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA" />
     <!-- Phones: downloading movies and episodes for offline viewing keeps going in the background -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -69,7 +69,7 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
-        <!-- "New on PHOENIXA" push notifications (sent by the server through Firebase) -->
+        <!-- "New on Silvrflix" push notifications (sent by the server through Firebase) -->
         <service
             android:name=".notify.PushService"
             android:exported="false">

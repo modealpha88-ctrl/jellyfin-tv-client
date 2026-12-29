@@ -3,5 +3,5 @@
         <item name="android:windowBackground">@color/nova_bg</item>
         <item name="android:windowContentOverlay">@null</item>
     </style>
-    <color name="nova_bg">#FF121522</color>
+    <color name="nova_bg">#FF061328</color>
 </resources>

@@ -1,4 +1,4 @@
-# Jellyfin TV Client
+# Silvrflix TV\n\n[Download the Android TV APK](https://silvr.devs.surf/#silvrflix-tv) · [Open Silvrflix](https://silvrflix.devs.surf)
 
 A dedicated native Android TV client for a Jellyfin server with D-pad navigation, Jellyfin API playback, and a documented plugin compatibility layer.
 
@@ -6,7 +6,7 @@ A dedicated native Android TV client for a Jellyfin server with D-pad navigation
 
 Run `gradle assembleDebug`. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
-On first launch, enter your Jellyfin server URL. The app is a native Android TV client with D-pad navigation, Jellyfin API playback, and plugin compatibility tracked in `docs/plugin-compatibility.md`.
+On first launch, confirm [Silvrflix](https://silvrflix.devs.surf) or enter your own Jellyfin server URL. Existing profiles keep their saved server. The app is a native Android TV client with D-pad navigation, Jellyfin API playback, and plugin compatibility tracked in `docs/plugin-compatibility.md`.
 
 ## Signing
 
@@ -25,6 +25,4 @@ Pull requests and `main` pushes run validation in GitHub Actions. To publish an 
 
 See [docs/releasing.md](docs/releasing.md) for signing, tagging, and rollback procedures.
 
-## Artwork
-
-The Android TV banner and in-app wordmarks use the vector artwork from the [Netflin theme](https://github.com/ahza-code/Netflin). The launcher icon uses the first letter of the same wordmark.
+## Artwork\n\nThe navy launcher icon and TV banner use the Silvrflix mark and wordmark. Original app based on PHOENIXA by Hanson.\n

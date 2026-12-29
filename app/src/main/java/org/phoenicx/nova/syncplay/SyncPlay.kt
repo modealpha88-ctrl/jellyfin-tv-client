@@ -115,7 +115,7 @@ object SyncPlay {
     /** Create a group and (optionally) start a title in it. Returns an error message, or null when it worked. */
     suspend fun create(startWith: Item?): String? {
         if (!connect()) return "Couldn't connect to the server for SyncPlay."
-        val name = "${prefs.userName ?: "PHOENIXA"}'s watch party"
+        val name = "${prefs.userName ?: "Silvrflix"}'s watch party"
         val (code, _) = runCatching { api.raw("POST", "/SyncPlay/New", JSONObject().put("GroupName", name)) }.getOrElse { -1 to "" }
         if (code !in 200..299) return deniedText(code, "create")
         if (withTimeoutOrNull(6000) { while (group.value == null) delay(100) } == null) return "The server didn't answer. Try again."

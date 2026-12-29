@@ -1,5 +1,5 @@
 <resources>
-    <!-- Android 12+: the opening splash uses PHOENIXA's dark colour and the round phoenix icon (no white plate) -->
+    <!-- Android 12+: the opening splash uses Silvrflix's dark colour and the Silvrflix mark (no white plate) -->
     <style name="Theme.Nova" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/nova_bg</item>
         <item name="android:windowContentOverlay">@null</item>

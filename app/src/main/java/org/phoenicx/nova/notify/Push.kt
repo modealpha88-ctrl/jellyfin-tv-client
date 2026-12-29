@@ -141,7 +141,7 @@ object Push {
                 .url(p.server.trimEnd('/') + "/TorviaPush/Unregister")
                 .header(
                     "Authorization",
-                    "MediaBrowser Client=\"PHOENIXA\", Device=\"$deviceName\", DeviceId=\"${p.deviceId}\", Version=\"$clientVersion\", Token=\"${p.token}\"",
+                    "MediaBrowser Client=\"Silvrflix\", Device=\"$deviceName\", DeviceId=\"${p.deviceId}\", Version=\"$clientVersion\", Token=\"${p.token}\"",
                 )
                 .post(JSONObject().put("deviceId", p.deviceId).toString().toRequestBody(jsonType))
                 .build()
@@ -163,7 +163,7 @@ object Push {
     internal fun handle(ctx: Context, data: Map<String, String>) {
         val prefs = NovaApp.instance.prefs
         if (NovaApp.instance.isTv || !prefs.notifyNewTitles) return
-        // Meant for whoever is using PHOENIXA on this phone right now
+        // Meant for whoever is using Silvrflix on this phone right now
         val forUser = data["userId"]
         if (forUser != null && !forUser.equals(prefs.userId, ignoreCase = true)) return
         when (data["type"]) {

@@ -81,7 +81,7 @@ object DeviceProfile {
         }
 
         return JSONObject()
-            .put("Name", "PHOENIXA")
+            .put("Name", "Silvrflix")
             .put("MaxStreamingBitrate", 200_000_000)
             .put("MaxStaticBitrate", 200_000_000)
             .put("MusicStreamingTranscodingBitrate", 320_000)

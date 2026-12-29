@@ -71,10 +71,10 @@ import java.util.Locale
 
 @Composable
 fun NovaWordmark() {
-    // Stacked PHOENIXA logo (phoenix above the name), transparent background
+    // Silvrflix wordmark, transparent background
     androidx.compose.foundation.Image(
         painter = androidx.compose.ui.res.painterResource(org.phoenicx.nova.R.drawable.logo_stacked),
-        contentDescription = "PHOENIXA",
+        contentDescription = "Silvrflix",
         modifier = Modifier.size(64.dp),
     )
 }
@@ -94,7 +94,7 @@ fun TopNav(nav: Navigator, selected: Screen, modifier: Modifier = Modifier) {
     val phone = org.phoenicx.nova.ui.theme.Lay.phone
 
     if (phone) {
-        // Phone (portrait): a slim line in the space beside the camera: PHOENIXA letters on the left, the time on the right
+        // Phone (portrait): a slim line in the space beside the camera: Silvrflix letters on the left, the time on the right
         val cut = androidx.compose.foundation.layout.WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
         Row(
             modifier.fillMaxWidth().height(maxOf(cut, 28.dp) + 4.dp).padding(start = 18.dp, end = 18.dp, top = 2.dp),
@@ -102,7 +102,7 @@ fun TopNav(nav: Navigator, selected: Screen, modifier: Modifier = Modifier) {
         ) {
             androidx.compose.foundation.Image(
                 painter = androidx.compose.ui.res.painterResource(org.phoenicx.nova.R.drawable.logo_text),
-                contentDescription = "PHOENIXA",
+                contentDescription = "Silvrflix",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.height(15.dp),
             )
