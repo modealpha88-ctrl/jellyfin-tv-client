@@ -344,7 +344,7 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
                     lastErrors += "${mode.label}: ${e.errorCodeName}"
                     val failedId = loadingId
                     if (!offline && failedId != null) {
-                        load(failedId, maxOf(pos, lastPos) * 10_000, mode, megaPlayExternal = true)
+                        load(failedId, maxOf(pos, lastPos) * 10_000, mode, startPaused = SyncPlay.inGroup, megaPlayExternal = true)
                     } else {
                         error = lastErrors.joinToString("\n")
                     }
@@ -519,8 +519,14 @@ class PlayerController(private val context: Context) : org.phoenicx.nova.syncpla
                 if (e is org.phoenicx.nova.data.EmbedRequired) {
                     if (currentId != itemId) return@launch
                     buffering = false
-                    if (startPaused || SyncPlay.inGroup || context !is PlayerActivity) {
-                        error = "Open this title outside SyncPlay with the embedded player."
+                    if (SyncPlay.inGroup && context is PlayerActivity &&
+                        SyncPlay.currentItemId == itemId.replace("-", "").lowercase(Locale.ROOT) &&
+                        !context.isFinishing && !context.isDestroyed) {
+                        player.pause()
+                        WebPlaybackActivity.startSync(context, itemId, startTicks)
+                        context.finish()
+                    } else if (startPaused || SyncPlay.inGroup || context !is PlayerActivity) {
+                        error = "Could not join the group's embedded playback. Rejoin the group and try again."
                     } else if (!context.isFinishing && !context.isDestroyed) {
                         // No native fallback intent here. A failed lookup cannot loop back.
                         WebPlaybackActivity.start(context, itemId, embed = true, startTicks = startTicks)

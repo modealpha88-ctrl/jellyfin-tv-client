@@ -24,6 +24,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.Toast
 import org.phoenicx.nova.ImmersiveActivity
@@ -37,10 +38,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import org.json.JSONObject
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.phoenicx.nova.NovaApp
+import org.phoenicx.nova.syncplay.SyncPlay
+import org.phoenicx.nova.syncplay.SyncTarget
 import org.phoenicx.nova.data.CatalogEmbeds
 import org.phoenicx.nova.data.MegaPlayEmbedSource
 import org.phoenicx.nova.data.MegaPlayPlaybackException
@@ -50,10 +55,26 @@ import java.security.MessageDigest
 private const val CONTROLS_IDLE_MS = 3500L
 
 /** Hosts either a sandboxed MegaPlay embed or the server's Jellyfin Web client. */
-class WebPlaybackActivity : ImmersiveActivity() {
+class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
     private val openedAt = SystemClock.elapsedRealtime()
     private var embedStarted = 0L
     private var embedMode = false
+    private var groupMode = false
+    private var groupSample: EmbedSyncSample? = null
+    private var groupSampleAt = 0L
+    private var groupMeasuredMs = 0L
+    private var groupStartMs = 0L
+    private var groupRuntimeMs = 0L
+    private var groupPendingMs: Long? = null
+    private var groupLastSeekAt = 0L
+    private var groupWantPlay = false
+    private var groupEnded = false
+    private var groupScriptRemoved: (() -> Unit)? = null
+    private var groupOrigin: String? = null
+    private var groupButton: Button? = null
+    private var groupSourceAt = 0L
+    private var groupWarned = false
+    private var groupLoading = false
     private var embedLoaded = false
     private var activeSource: MegaPlayEmbedSource? = null
     private var startTicks = 0L
@@ -80,7 +101,7 @@ class WebPlaybackActivity : ImmersiveActivity() {
     private lateinit var openEpisode: Button
     private lateinit var close: Button
     private val hideToolbar = Runnable {
-        if (embedLoaded && !toolbar.hasFocus()) toolbar.visibility = View.GONE
+        if (!groupMode && embedLoaded && !toolbar.hasFocus()) toolbar.visibility = View.GONE
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -88,6 +109,15 @@ class WebPlaybackActivity : ImmersiveActivity() {
         embedMode = intent.getBooleanExtra(EXTRA_EMBED, false)
         startTicks = intent.getLongExtra(EXTRA_START_TICKS, 0L).coerceAtLeast(0L)
         latestTicks = startTicks
+        groupMode = embedMode && intent.getBooleanExtra(EXTRA_SYNC_GROUP, false)
+        if (groupMode && !SyncPlay.inGroup) {
+            message("The SyncPlay group has ended.")
+            finish()
+            return
+        }
+        groupStartMs = startTicks / 10_000L
+        if (groupMode && !NovaApp.instance.isTv && !NovaApp.instance.isTablet)
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         nativeFallback = IntentCompat.getParcelableExtra(intent, EXTRA_NATIVE_FALLBACK, Intent::class.java)
             ?.takeIf { it.component == ComponentName(this, PlayerActivity::class.java) }
         val app = NovaApp.instance
@@ -95,6 +125,11 @@ class WebPlaybackActivity : ImmersiveActivity() {
         val profile = app.prefs.activeKey
         val itemId = intent.getStringExtra(EXTRA_ITEM_ID).orEmpty()
         libraryId = itemId
+        if (groupMode && SyncPlay.currentItemId != itemId.replace("-", "").lowercase(java.util.Locale.ROOT)) {
+            message("The group's title changed. Reopen the watch party.")
+            finish()
+            return
+        }
         val catalog = if (embedMode && itemId.isEmpty()) CatalogEmbeds.sources(
             intent.getStringExtra(EXTRA_KIND).orEmpty(), intent.getStringExtra(EXTRA_PROVIDER_ID).orEmpty(),
             intent.getIntExtra(EXTRA_SEASON, 0), intent.getIntExtra(EXTRA_EPISODE, 0),
@@ -146,6 +181,10 @@ class WebPlaybackActivity : ImmersiveActivity() {
                         ?: return@addWebMessageListener
                     if (envelope.optInt("generation", -1) != progressGeneration) return@addWebMessageListener
                     val event = envelope.optJSONObject("event") ?: return@addWebMessageListener
+                    if (groupMode) {
+                        acceptGroupSample(event)
+                        return@addWebMessageListener
+                    }
                     if (event.has("novaVideo")) {
                         if (fullscreenView == null) video?.receive(event)
                         return@addWebMessageListener
@@ -187,21 +226,41 @@ class WebPlaybackActivity : ImmersiveActivity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(18, 18, 18))
         }
-        openEpisode = Button(this).apply { text = if (embedMode) "MegaPlay sources" else "Open episode" }
+        openEpisode = Button(this).apply { text = if (groupMode) "Sources" else if (embedMode) "MegaPlay sources" else "Open episode" }
         close = Button(this).apply {
-            text = if (embedMode) "Close player" else "Close Jellyfin Web"
-            setOnClickListener { closePlayer() }
+            text = if (groupMode) "Leave group" else if (embedMode) "Close player" else "Close Jellyfin Web"
+            setOnClickListener {
+                if (groupMode) SyncPlay.leave()
+                closePlayer()
+            }
         }
         toolbar = LinearLayout(this).apply {
             if (embedMode) setBackgroundColor(0xE6121212.toInt())
             addView(openEpisode)
+            if (groupMode) {
+                groupButton = Button(this@WebPlaybackActivity).apply {
+                    text = "Group play"
+                    isEnabled = false
+                    setOnClickListener {
+                        if (groupWantPlay) SyncPlay.requestPause() else SyncPlay.requestUnpause()
+                    }
+                }.also { addView(it) }
+                addView(Button(this@WebPlaybackActivity).apply {
+                    text = "−10s"
+                    setOnClickListener { if (groupSample != null) SyncPlay.requestSeek((syncPositionMs - 10_000L).coerceAtLeast(0)) }
+                })
+                addView(Button(this@WebPlaybackActivity).apply {
+                    text = "+10s"
+                    setOnClickListener { groupSample?.let { SyncPlay.requestSeek((syncPositionMs + 10_000L).coerceAtMost((it.durationMs-1).coerceAtLeast(0))) } }
+                })
+            }
             if (nativeFallback != null) {
                 addView(Button(this@WebPlaybackActivity).apply {
                     text = "Jellyfin player"
                     setOnClickListener { openNativePlayer() }
                 })
             }
-            if (embedMode && app.isTv) addView(Button(this@WebPlaybackActivity).apply {
+            if (embedMode && app.isTv && !groupMode) addView(Button(this@WebPlaybackActivity).apply {
                 text = "Audio Sync"
                 setOnClickListener {
                     val source = activeSource
@@ -219,7 +278,7 @@ class WebPlaybackActivity : ImmersiveActivity() {
                         .show()
                 }
             })
-            if (embedMode && app.isTv) addView(Button(this@WebPlaybackActivity).apply {
+            if (embedMode && app.isTv && !groupMode) addView(Button(this@WebPlaybackActivity).apply {
                 text = "Progress"
                 setOnClickListener {
                     val state = when {
@@ -236,15 +295,39 @@ class WebPlaybackActivity : ImmersiveActivity() {
             })
             addView(close)
         }
-        if (!embedMode) layout.addView(toolbar)
+        if (groupMode) {
+            layout.addView(HorizontalScrollView(this).apply {
+                isFillViewport = false
+                addView(toolbar)
+            })
+        } else if (!embedMode) layout.addView(toolbar)
         surface = RemotePointerSurface(this, autoHide = embedMode).apply {
             isFocusableInTouchMode = embedMode
             addView(embeddedBrowser)
         }
         layout.addView(surface, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(layout, FrameLayout.LayoutParams(-1, -1))
-        if (embedMode) root.addView(toolbar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        if (embedMode && !groupMode) root.addView(toolbar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         setContentView(root)
+        if (groupMode) {
+            SyncPlay.attach(this)
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            lifecycleScope.launch {
+                while (isActive && !closing) {
+                    delay(1000)
+                    if (!SyncPlay.inGroup) { closePlayer(groupStop = true); break }
+                    if (groupSample != null && SystemClock.elapsedRealtime() - groupSampleAt > 3000L) {
+                        SyncPlay.onPlayerState(this@WebPlaybackActivity, true)
+                    }
+                    if (groupSourceAt > 0 && !groupWarned &&
+                        SystemClock.elapsedRealtime() - groupSourceAt > 35_000L &&
+                        (groupSample == null || !syncReady)) {
+                        groupWarned = true
+                        message("This source has not confirmed a controllable video. If it cannot start, choose another source or leave the group.")
+                    }
+                }
+            }
+        }
 
         embeddedBrowser.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -272,7 +355,7 @@ class WebPlaybackActivity : ImmersiveActivity() {
         }
         embeddedBrowser.webChromeClient = object : WebChromeClient() {
             override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-                if (fullscreenView != null || video?.active == true) {
+                if (groupMode || fullscreenView != null || video?.active == true) {
                     callback.onCustomViewHidden()
                     return
                 }
@@ -354,12 +437,18 @@ class WebPlaybackActivity : ImmersiveActivity() {
         lifecycleScope.launch {
             try {
                 val sources = initial?.await() ?: NovaApp.instance.api.megaPlayEmbedSources(itemId)
+                if (groupMode && groupRuntimeMs == 0L) {
+                    groupRuntimeMs = runCatching {
+                        withTimeoutOrNull(3500L) { NovaApp.instance.api.item(itemId).runTimeTicks / 10_000L } ?: 0L
+                    }.getOrDefault(0L)
+                }
                 if (closing || profile != NovaApp.instance.prefs.activeKey) return@launch
                 if (sources.isEmpty()) {
-                    if (!autoPlay || !openNativePlayer()) message("MegaPlay has no supported Android embed for this item.")
+                    if (groupMode) message("No eligible MegaPlay source. Leave the group or try a different title.")
+                    else if (!autoPlay || !openNativePlayer()) message("MegaPlay has no supported Android embed for this item.")
                     return@launch
                 }
-                if (autoPlay && TvEngine.current() != TvEngine.EMBED) {
+                if (autoPlay && (groupMode || TvEngine.current() != TvEngine.EMBED)) {
                     loadEmbed(sources.first())
                 } else {
                     AlertDialog.Builder(this@WebPlaybackActivity)
@@ -373,7 +462,7 @@ class WebPlaybackActivity : ImmersiveActivity() {
                 if (closing || profile != NovaApp.instance.prefs.activeKey) return@launch
                 if (!autoPlay || !openNativePlayer()) message(e.message ?: "Could not load MegaPlay sources.")
             } finally {
-                openEpisode.text = "MegaPlay sources"
+                openEpisode.text = if (groupMode) "Sources" else "MegaPlay sources"
                 openEpisode.isEnabled = true
             }
         }
@@ -381,12 +470,33 @@ class WebPlaybackActivity : ImmersiveActivity() {
 
     private fun loadEmbed(source: MegaPlayEmbedSource) {
         if (closing) return
+        if (groupMode) {
+            if (activeSource != null) {
+                SyncPlay.requestPause()
+                if (groupSample != null) SyncPlay.onPlayerState(this, true)
+                groupStartMs = groupPendingMs ?: if (groupSample != null) groupMeasuredMs else groupStartMs
+            }
+            groupWantPlay = false
+            groupSample = null
+            groupSampleAt = 0L
+            groupEnded = false
+            groupLoading = true
+            groupPendingMs = groupStartMs
+            groupLastSeekAt = 0L
+            groupWarned = false
+            groupSourceAt = SystemClock.elapsedRealtime()
+            groupButton?.text = "Group play"
+            groupButton?.isEnabled = false
+            groupScriptRemoved?.invoke()
+            groupScriptRemoved = null
+            groupOrigin = null
+        }
         video?.release()
         video = null
         activeSource = source
         embedStarted = SystemClock.elapsedRealtime()
         if (NovaApp.instance.tvDiagnostics) android.util.Log.d("TVPerf", "embedLoadSinceOpenMs=${embedStarted - openedAt}")
-        val requestedTicks = latestTicks
+        val requestedTicks = if (groupMode) groupStartMs * 10_000L else latestTicks
         lastVideoSample = -1L
         resumeGate = EmbedResumeGate(requestedTicks)
         resumeConfirmed = false
@@ -428,7 +538,21 @@ class WebPlaybackActivity : ImmersiveActivity() {
               referrerpolicy="no-referrer" allow="fullscreen; autoplay; picture-in-picture" allowfullscreen></iframe></body>
             </html>
         """.trimIndent()
-        if (bridgeAvailable && NovaApp.instance.isTv) browser?.let { document ->
+        if (groupMode) {
+            val document = browser
+            val origin = source.url.newBuilder().encodedPath("/").query(null).fragment(null).build().toString().trimEnd('/')
+            if (document != null && bridgeAvailable && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                runCatching {
+                    val script = assets.open("sync_embed.js").bufferedReader().use { it.readText() }
+                        .replace("__NOVA_START_MS__", groupStartMs.toString())
+                        .replace("__NOVA_SYNC_GENERATION__", generation.toString())
+                        .replace("__NOVA_RUNTIME_MS__", groupRuntimeMs.coerceAtLeast(0L).toString())
+                    val registration = WebViewCompat.addDocumentStartJavaScript(document, script, setOf(origin))
+                    groupScriptRemoved = { registration.remove() }
+                    groupOrigin = origin
+                }.onFailure { message("Could not enable group controls for this source.") }
+            } else message("Update Android System WebView to synchronize embedded playback.")
+        } else if (bridgeAvailable && NovaApp.instance.isTv) browser?.let { document ->
             val origin = source.url.newBuilder().encodedPath("/").query(null).fragment(null)
                 .build().toString().trimEnd('/')
             video = InAppVideo(root, document, origin, "megaplay-frame", { show ->
@@ -445,7 +569,9 @@ class WebPlaybackActivity : ImmersiveActivity() {
         browser?.loadDataWithBaseURL(EMBED_ORIGIN, page, "text/html", "UTF-8", null)
         embedLoaded = true
         focusWebPage()
-        if (!bridgeAvailable) {
+        if (groupMode) {
+            if (groupOrigin == null) message("Group playback cannot be confirmed for this source. Choose another source or leave the group.")
+        } else if (!bridgeAvailable) {
             message("This WebView cannot track MegaPlay progress. Use the Jellyfin player to save your position.")
         } else if (requestedTicks > 0) {
             if (source.resumeParameter == null) {
@@ -461,6 +587,95 @@ class WebPlaybackActivity : ImmersiveActivity() {
         }
     }
 
+    private fun groupCommand(command: String, ms: Long = 0L) {
+        val origin = groupOrigin ?: return
+        val data = JSONObject().put("novaSyncCommand", command)
+            .put("generation", progressGeneration).put("ms", ms)
+        browser?.evaluateJavascript(
+            "document.getElementById('megaplay-frame')?.contentWindow?.postMessage(" +
+                "JSON.parse(" + JSONObject.quote(data.toString()) + ")," + JSONObject.quote(origin) + ")", null)
+    }
+
+    private fun acceptGroupSample(event: JSONObject) {
+        if (!SyncPlay.inGroup || closing || groupOrigin == null) return
+        val sample = EmbedSyncSample.parse(event, progressGeneration) ?: return
+        val wasLoading = groupLoading
+        groupSample = sample
+        groupSampleAt = SystemClock.elapsedRealtime()
+        groupMeasuredMs = sample.positionMs
+        val pending = groupPendingMs
+        if (pending != null && sample.ready) {
+            if (kotlin.math.abs(sample.positionMs - pending) <= 900L) {
+                groupPendingMs = null
+            } else {
+                // The command may have arrived before the new provider document was ready.
+                if (groupSampleAt - groupLastSeekAt >= 1500L) {
+                    groupLastSeekAt = groupSampleAt
+                    groupCommand("seek", pending)
+                }
+                groupSample = sample.copy(ready = false)
+                SyncPlay.onPlayerState(this, true)
+                return
+            }
+        }
+        if (sample.ready && groupPendingMs == null) {
+            groupLoading = false
+            groupButton?.isEnabled = true
+            if (wasLoading) message("Video ready for SyncPlay. Waiting for the group.")
+            if (wasLoading && groupWantPlay && sample.paused) groupCommand("play")
+        }
+        // Use only measured, seek-confirmed samples. Startup zeros are valid for SyncPlay,
+        // but never overwrite Continue Watching.
+        if (!groupLoading && !event.optBoolean("seeking") && sample.positionMs > 0 && (sample.ready || sample.paused || sample.ended)) {
+            nativeProgress?.invoke(EmbedProgress(sample.positionMs * 10_000L, sample.paused, wasLoading || sample.ended))
+        }
+        if (sample.ended) {
+            if (!groupEnded) {
+                groupEnded = true
+                if (!SyncPlay.onEnded()) SyncPlay.requestPause()
+            }
+            return
+        }
+        SyncPlay.onPlayerState(this, !sample.ready)
+    }
+
+    override val syncItemId: String? get() = if (groupMode && !closing) libraryId else null
+    override val syncPositionMs: Long get() = groupMeasuredMs
+    override val syncPlayWhenReady: Boolean get() = groupWantPlay
+    override val syncReady: Boolean get() = !groupLoading && groupSample?.ready == true &&
+        SystemClock.elapsedRealtime() - groupSampleAt <= 3000L
+    override fun syncLoad(itemId: String, startMs: Long) {
+        if (!groupMode || closing) return
+        groupCommand("pause")
+        // Re-evaluate each new queue item through the normal Jellyfin/Media3 path first.
+        closePlayer(groupStop = true, nextGroupItem = itemId to startMs.coerceAtLeast(0L))
+    }
+    override fun syncPlay() {
+        groupWantPlay = true
+        groupButton?.text = "Group pause"
+        groupCommand("play")
+    }
+    override fun syncPause() {
+        groupWantPlay = false
+        groupButton?.text = "Group play"
+        groupCommand("pause")
+    }
+    override fun syncSeek(ms: Long) {
+        val target = ms.coerceIn(0L, 172_800_000L)
+        groupStartMs = target
+        groupPendingMs = target
+        groupLastSeekAt = SystemClock.elapsedRealtime()
+        groupLoading = true
+        groupSample = groupSample?.copy(ready = false)
+        groupEnded = false
+        if (!resumeConfirmed) resumeGate = EmbedResumeGate(target * 10_000L)
+        groupCommand("seek", target)
+    }
+    override fun syncStop() {
+        groupCommand("pause")
+        closePlayer(groupStop = true)
+    }
+
     private fun openNativePlayer(): Boolean {
         val fallback = nativeFallback ?: return false
         // Release the active document before starting Media3.
@@ -471,8 +686,15 @@ class WebPlaybackActivity : ImmersiveActivity() {
         return true
     }
 
-    private fun closePlayer(fallback: Intent? = null) {
+    private fun closePlayer(fallback: Intent? = null, groupStop: Boolean = false, nextGroupItem: Pair<String, Long>? = null) {
         if (closing) return
+        if (groupMode) {
+            groupCommand("pause")
+            if (!groupStop && SyncPlay.inGroup) SyncPlay.requestPause()
+            SyncPlay.detach(this)
+            groupScriptRemoved?.invoke()
+            groupScriptRemoved = null
+        }
         video?.release()
         video = null
         closing = true
@@ -488,6 +710,10 @@ class WebPlaybackActivity : ImmersiveActivity() {
             if (fallback != null) {
                 fallback.putExtra(PlayerActivity.EXTRA_TICKS, latestTicks)
                 startActivity(fallback)
+            }
+            if (nextGroupItem != null && SyncPlay.inGroup &&
+                SyncPlay.currentItemId == nextGroupItem.first.replace("-", "").lowercase(java.util.Locale.ROOT)) {
+                PlayerActivity.start(this@WebPlaybackActivity, nextGroupItem.first, nextGroupItem.second * 10_000L, sync = true)
             }
             finish()
         }
@@ -538,7 +764,7 @@ class WebPlaybackActivity : ImmersiveActivity() {
     }
 
     private fun scheduleToolbarHide() {
-        if (!embedMode || !embedLoaded || toolbar.visibility != View.VISIBLE) return
+        if (groupMode || !embedMode || !embedLoaded || toolbar.visibility != View.VISIBLE) return
         toolbar.removeCallbacks(hideToolbar)
         if (!toolbar.hasFocus()) toolbar.postDelayed(hideToolbar, CONTROLS_IDLE_MS)
     }
@@ -556,7 +782,17 @@ class WebPlaybackActivity : ImmersiveActivity() {
         if (video?.key(event) == true) return true
         if (video?.ownsPlayback == true || !::surface.isInitialized) return super.dispatchKeyEvent(event)
         val toolbarFocused = fullscreenView == null && toolbar.hasFocus()
-        if (embedMode && fullscreenView == null && event.keyCode == KeyEvent.KEYCODE_MENU) {
+        if (groupMode && event.keyCode in setOf(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE)) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_MEDIA_PLAY -> SyncPlay.requestUnpause()
+                    KeyEvent.KEYCODE_MEDIA_PAUSE -> SyncPlay.requestPause()
+                    else -> if (groupWantPlay) SyncPlay.requestPause() else SyncPlay.requestUnpause()
+                }
+            }
+            return true
+        }
+        if (embedMode && !groupMode && fullscreenView == null && event.keyCode == KeyEvent.KEYCODE_MENU) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 if (toolbarFocused && embedLoaded) {
                     focusWebPage()
@@ -601,6 +837,7 @@ class WebPlaybackActivity : ImmersiveActivity() {
     }
 
     override fun onPause() {
+        if (groupMode && !closing && SyncPlay.inGroup) { SyncPlay.requestPause(); syncPause() }
         video?.pause()
         if (embedMode && ::toolbar.isInitialized) {
             toolbar.removeCallbacks(hideToolbar)
@@ -619,6 +856,11 @@ class WebPlaybackActivity : ImmersiveActivity() {
     }
 
     override fun onDestroy() {
+        if (groupMode) {
+            SyncPlay.detach(this)
+            groupScriptRemoved?.invoke()
+            groupScriptRemoved = null
+        }
         video?.release()
         video = null
         progressReporter?.stop(latestTicks)
@@ -654,6 +896,7 @@ class WebPlaybackActivity : ImmersiveActivity() {
 
         private const val EXTRA_ITEM_ID = "web_item_id"
         private const val EXTRA_EMBED = "megaplay_embed"
+        private const val EXTRA_SYNC_GROUP = "megaplay_sync_group"
         private const val EXTRA_START_TICKS = "megaplay_start_ticks"
         private const val EXTRA_NATIVE_FALLBACK = "native_fallback"
         private const val EMBED_BRIDGE_ORIGIN = "https://appassets.androidplatform.net"
@@ -661,6 +904,10 @@ class WebPlaybackActivity : ImmersiveActivity() {
 
         fun start(context: Context, itemId: String, embed: Boolean, startTicks: Long = 0L) =
             context.startActivity(playerIntent(context, itemId, embed, startTicks))
+
+        fun startSync(context: Context, itemId: String, startTicks: Long) =
+            context.startActivity(playerIntent(context, itemId, embed = true, startTicks = startTicks)
+                .putExtra(EXTRA_SYNC_GROUP, true))
 
         fun startDefault(context: Context, itemId: String, startTicks: Long, nativePlayer: Intent) =
             context.startActivity(

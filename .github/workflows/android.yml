@@ -34,6 +34,8 @@ jobs:
         shell: bash
         run: |
           ! git grep -q -I -E "(storePassword\\s*=\\s*[\\\"']|keyPassword\\s*=\\s*[\\\"']|api[_-]?key=[A-Za-z0-9_-]{16,}|AccessToken[:=][A-Za-z0-9._-]{16,})" -- . ':!README.md' ':!docs'
+      - name: Test embedded SyncPlay transport
+        run: node --test tests/sync_embed.test.cjs
       - name: Run checks
         run: gradle --no-daemon check lintDebug
       - name: Build debug APK
@@ -50,9 +52,9 @@ jobs:
     name: Build and publish tagged release
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-      (github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Release Silvrflix TV v1.0.24')
+      (github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Release Silvrflix TV v1.0.25')
     env:
-      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.24' }}
+      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.25' }}
     needs: validate
     runs-on: ubuntu-latest
     permissions:

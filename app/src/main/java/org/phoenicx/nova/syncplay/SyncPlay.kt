@@ -85,6 +85,7 @@ object SyncPlay {
     private var playingIndex = -1
     private var playlistItemId: String? = null
     private var itemId: String? = null
+    private var groupPositionMs = 0L
 
     // ---- player link ----
     private var target: SyncTarget? = null
@@ -143,7 +144,7 @@ object SyncPlay {
 
     private fun left(msg: String?) {
         group.value = null
-        playlist = emptyList(); playingIndex = -1; playlistItemId = null; itemId = null
+        playlist = emptyList(); playingIndex = -1; playlistItemId = null; itemId = null; groupPositionMs = 0L
         anchor = null; awaitingReady = false; reportedBuffering = false
         scheduled?.let { main.removeCallbacks(it) }; scheduled = null
         driftJob?.cancel(); timeJob?.cancel(); keepAliveJob?.cancel()
@@ -326,7 +327,10 @@ object SyncPlay {
         playingIndex = d.optInt("PlayingItemIndex", -1)
         val now = playlist.getOrNull(playingIndex)
         if (now == null) {
-            playlistItemId = null; itemId = null
+            playlistItemId = null; itemId = null; groupPositionMs = 0L
+            anchor = null
+            scheduled?.let { main.removeCallbacks(it) }; scheduled = null
+            driftJob?.cancel()
             target?.syncStop()
             return
         }
@@ -335,7 +339,10 @@ object SyncPlay {
         playlistItemId = now.second
         itemId = now.first
         if (!changed) return
-        val startMs = d.optLong("StartPositionTicks", 0) / 10_000
+        val startMs = d.optLong("StartPositionTicks", 0).coerceAtLeast(0) / 10_000
+        groupPositionMs = startMs
+        scheduled?.let { main.removeCallbacks(it) }; scheduled = null
+        driftJob?.cancel()
         anchor = null; lastCommandKey = null
         awaitingReady = true; reportedBuffering = false
         val t = target
@@ -348,12 +355,13 @@ object SyncPlay {
         if (playlistItemId != null && pid.isNotBlank() && pid != playlistItemId) return
         val key = c.optString("Command") + c.optString("When") + c.optLong("PositionTicks")
         if (key == lastCommandKey) return
-        lastCommandKey = key
         val t = target ?: return
         if (t.syncItemId?.ids() != itemId) return
+        lastCommandKey = key
         val whenServer = runCatching { Instant.parse(c.optString("When")).toEpochMilli() }.getOrNull() ?: serverNow()
         val whenLocal = whenServer - offsetMs
-        val posMs = c.optLong("PositionTicks") / 10_000
+        val posMs = c.optLong("PositionTicks").coerceAtLeast(0) / 10_000
+        groupPositionMs = posMs
         scheduled?.let { main.removeCallbacks(it) }; scheduled = null
         val now = System.currentTimeMillis()
 
@@ -473,7 +481,7 @@ object SyncPlay {
     fun rejoinPlayer(context: android.content.Context): Boolean {
         val id = itemId ?: return false
         if (target != null) return true
-        val posMs = anchor?.let { (w, p) -> p + (serverNow() - w) } ?: 0L
+        val posMs = anchor?.let { (w, p) -> p + (serverNow() - w) } ?: groupPositionMs
         awaitingReady = true; reportedBuffering = false; lastCommandKey = null
         org.phoenicx.nova.player.PlayerActivity.start(context, id, posMs.coerceAtLeast(0) * 10_000, sync = true)
         return true

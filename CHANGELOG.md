@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.25
+
+- Allow SyncPlay groups to hand off embed-only titles to a compatible HTML5 player. Group play/pause and seek use the existing Jellyfin SyncPlay server commands and measured video state.
+- No media URL extraction in group mode; only direct, seekable video in the selected trusted HTTPS iframe is controllable. Nested or non-controllable providers remain unsupported; switch sources rather than faking readiness.
+- Group explicit MegaPlay action uses the shared playback queue; ordinary native and solo embed playback retain their existing paths.
+- Both viewers must use a compatible app/player and source; physical two-device provider testing remains pending.
+
 ## 1.0.24
 
 - Show a labeled Open in MegaPlay action on phone and tablet movie and episode detail pages, below the existing playback controls.

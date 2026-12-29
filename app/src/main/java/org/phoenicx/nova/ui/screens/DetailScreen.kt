@@ -598,10 +598,21 @@ private fun ActionRow(
 @Composable
 private fun MegaPlayDetailButton(action: DetailMegaPlayAction, compact: Boolean) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     NovaButton("Open in MegaPlay", compact = compact) {
-        org.phoenicx.nova.player.WebPlaybackActivity.start(
-            context, action.itemId, embed = true, startTicks = action.startTicks,
-        )
+        if (org.phoenicx.nova.syncplay.SyncPlay.inGroup) {
+            scope.launch {
+                runCatching { api.item(action.itemId) }.onSuccess { target ->
+                    Launcher.play(context, scope, target)
+                }.onFailure {
+                    android.widget.Toast.makeText(context, "Could not load this title for SyncPlay", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        } else {
+            org.phoenicx.nova.player.WebPlaybackActivity.start(
+                context, action.itemId, embed = true, startTicks = action.startTicks,
+            )
+        }
     }
 }
 
