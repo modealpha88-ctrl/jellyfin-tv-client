@@ -47,3 +47,19 @@ test('two participants obey the same group seek, pause and unpause',()=>{
 test('duration mismatch cannot make a short unrelated video ready',()=>{
  const a=fixture({duration:120});a.tick();assert.equal(a.sent.length,0);
 });
+test('already selected video remains synchronized when fullscreen changes its layout size',()=>{
+ const f=fixture();f.tick();f.tick();f.cmd('play');f.tick();
+ const previous=f.sent.length;
+ f.video.clientWidth=0;f.video.clientHeight=0;f.video.currentTime=33;
+ f.tick();assert.equal(f.sent.length,previous+1);assert.equal(f.sent.at(-1).time,33);assert.equal(f.sent.at(-1).ready,true);
+ f.cmd('pause');assert.equal(f.video.paused,true);
+});
+test('group controls overlay the video and custom fullscreen is permitted',()=>{
+ const s=fs.readFileSync(path.join(__dirname,'../app/src/main/java/org/phoenicx/nova/player/WebPlaybackActivity.kt'),'utf8');
+ assert.match(s,/root\.addView\(groupToolbarHost/);
+ assert.doesNotMatch(s,/if \(groupMode \|\| fullscreenView != null/);
+ assert.match(s,/override fun dispatchTouchEvent\(event: MotionEvent\)/);
+ assert.match(s,/groupToolbarHost\?\.bringToFront\(\)/);
+ assert.match(s,/if \(!groupTouchActive\) toolbar\.postDelayed\(hideToolbar, CONTROLS_IDLE_MS\)/);
+ assert.match(s,/groupToolbarHost\?\.visibility = View\.GONE/);
+});

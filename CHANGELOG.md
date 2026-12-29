@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.26
+
+- SyncPlay embedded controls now overlay the video, auto-hide after 3.5 seconds of inactivity and return on touch or the TV Menu key.
+- Provider fullscreen is enabled without removing the WebView, restarting playback or detaching the group. The established video remains tracked when its layout resizes.
+- Solo playback and existing group transport are unchanged. Physical fullscreen verification remains pending.
+
 ## 1.0.25
 
 - Allow SyncPlay groups to hand off embed-only titles to a compatible HTML5 player. Group play/pause and seek use the existing Jellyfin SyncPlay server commands and measured video state.

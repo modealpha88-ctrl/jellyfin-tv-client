@@ -75,6 +75,8 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
     private var groupSourceAt = 0L
     private var groupWarned = false
     private var groupLoading = false
+    private var groupToolbarHost: HorizontalScrollView? = null
+    private var groupTouchActive = false
     private var embedLoaded = false
     private var activeSource: MegaPlayEmbedSource? = null
     private var startTicks = 0L
@@ -101,7 +103,9 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
     private lateinit var openEpisode: Button
     private lateinit var close: Button
     private val hideToolbar = Runnable {
-        if (!groupMode && embedLoaded && !toolbar.hasFocus()) toolbar.visibility = View.GONE
+        if (groupMode) {
+            if (embedLoaded && !groupTouchActive) hideGroupToolbar()
+        } else if (embedLoaded && !toolbar.hasFocus()) toolbar.visibility = View.GONE
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -295,19 +299,22 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
             })
             addView(close)
         }
-        if (groupMode) {
-            layout.addView(HorizontalScrollView(this).apply {
-                isFillViewport = false
-                addView(toolbar)
-            })
-        } else if (!embedMode) layout.addView(toolbar)
+        if (!embedMode) layout.addView(toolbar)
         surface = RemotePointerSurface(this, autoHide = embedMode).apply {
             isFocusableInTouchMode = embedMode
             addView(embeddedBrowser)
         }
         layout.addView(surface, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(layout, FrameLayout.LayoutParams(-1, -1))
-        if (embedMode && !groupMode) root.addView(toolbar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        if (groupMode) {
+            // Overlay rather than a permanent row: the browser always gets the whole viewport.
+            groupToolbarHost = HorizontalScrollView(this).apply {
+                isFillViewport = false
+                isHorizontalScrollBarEnabled = false
+                addView(toolbar)
+            }
+            root.addView(groupToolbarHost, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        } else if (embedMode) root.addView(toolbar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         setContentView(root)
         if (groupMode) {
             SyncPlay.attach(this)
@@ -323,6 +330,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                         SystemClock.elapsedRealtime() - groupSourceAt > 35_000L &&
                         (groupSample == null || !syncReady)) {
                         groupWarned = true
+                        showGroupToolbar()
                         message("This source has not confirmed a controllable video. If it cannot start, choose another source or leave the group.")
                     }
                 }
@@ -355,12 +363,25 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         }
         embeddedBrowser.webChromeClient = object : WebChromeClient() {
             override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-                if (groupMode || fullscreenView != null || video?.active == true) {
+                if (fullscreenView != null || video?.active == true) {
                     callback.onCustomViewHidden()
                     return
                 }
                 fullscreenView = view
                 fullscreenCallback = callback
+                if (groupMode) {
+                    // Leave the WebView attached behind the fullscreen view so the
+                    // origin-scoped playback bridge and SyncPlay session stay alive.
+                    hideGroupToolbar()
+                    surface.hidePointer()
+                    (view.parent as? android.view.ViewGroup)?.removeView(view)
+                    root.addView(view, FrameLayout.LayoutParams(-1, -1))
+                    groupToolbarHost?.bringToFront()
+                    view.requestFocus()
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    restoreImmersiveMode()
+                    return
+                }
                 if (embedMode) {
                     toolbar.removeCallbacks(hideToolbar)
                     toolbar.visibility = View.GONE
@@ -471,6 +492,8 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
     private fun loadEmbed(source: MegaPlayEmbedSource) {
         if (closing) return
         if (groupMode) {
+            if (fullscreenView != null) exitGroupFullscreen()
+            showGroupToolbar()
             if (activeSource != null) {
                 SyncPlay.requestPause()
                 if (groupSample != null) SyncPlay.onPlayerState(this, true)
@@ -621,6 +644,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         if (sample.ready && groupPendingMs == null) {
             groupLoading = false
             groupButton?.isEnabled = true
+            if (wasLoading) scheduleToolbarHide()
             if (wasLoading) message("Video ready for SyncPlay. Waiting for the group.")
             if (wasLoading && groupWantPlay && sample.paused) groupCommand("play")
         }
@@ -758,30 +782,81 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
     }
 
     private fun focusWebPage() {
-        if (browser?.requestFocus() != true && embedMode) surface.requestFocus()
-        surface.showPointer()
+        if ((fullscreenView ?: browser)?.requestFocus() != true && embedMode) surface.requestFocus()
+        if (fullscreenView == null) surface.showPointer()
         scheduleToolbarHide()
     }
 
+    private fun groupToolbarVisible() = groupToolbarHost?.visibility == View.VISIBLE
+
+    private fun showGroupToolbar() {
+        if (!groupMode || closing) return
+        groupToolbarHost?.visibility = View.VISIBLE
+        groupToolbarHost?.bringToFront()
+        toolbar.visibility = View.VISIBLE
+        scheduleToolbarHide()
+    }
+
+    private fun hideGroupToolbar() {
+        toolbar.removeCallbacks(hideToolbar)
+        if (toolbar.hasFocus()) {
+            if ((fullscreenView ?: browser)?.requestFocus() != true) surface.requestFocus()
+        }
+        groupToolbarHost?.visibility = View.GONE
+    }
+
     private fun scheduleToolbarHide() {
-        if (groupMode || !embedMode || !embedLoaded || toolbar.visibility != View.VISIBLE) return
+        if (!embedMode || !embedLoaded) return
+        if (groupMode) {
+            if (!groupToolbarVisible()) return
+            toolbar.removeCallbacks(hideToolbar)
+            if (!groupTouchActive) toolbar.postDelayed(hideToolbar, CONTROLS_IDLE_MS)
+            return
+        }
+        if (toolbar.visibility != View.VISIBLE) return
         toolbar.removeCallbacks(hideToolbar)
         if (!toolbar.hasFocus()) toolbar.postDelayed(hideToolbar, CONTROLS_IDLE_MS)
     }
 
     private fun focusToolbar(): Boolean {
-        if (fullscreenView != null) return false
-        toolbar.visibility = View.VISIBLE
+        if (fullscreenView != null && !groupMode) return false
+        if (groupMode) showGroupToolbar() else toolbar.visibility = View.VISIBLE
         toolbar.removeCallbacks(hideToolbar)
         val focused = openEpisode.requestFocus() || close.requestFocus()
         if (focused && embedMode) surface.hidePointer()
+        if (groupMode) scheduleToolbarHide()
         return focused
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (!groupMode || !::toolbar.isInitialized || closing) return super.dispatchTouchEvent(event)
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            groupTouchActive = true
+            toolbar.removeCallbacks(hideToolbar)
+        }
+        // Dispatch first; revealing a hidden overlay must never intercept the tap
+        // intended for the underlying provider, especially its fullscreen button.
+        val handled = super.dispatchTouchEvent(event)
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            groupTouchActive = false
+            if (action == MotionEvent.ACTION_UP && !closing) showGroupToolbar()
+            scheduleToolbarHide()
+        }
+        return handled
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (video?.key(event) == true) return true
         if (video?.ownsPlayback == true || !::surface.isInitialized) return super.dispatchKeyEvent(event)
-        val toolbarFocused = fullscreenView == null && toolbar.hasFocus()
+        val toolbarFocused = (groupMode || fullscreenView == null) && toolbar.hasFocus()
+        if (groupMode && event.action == KeyEvent.ACTION_DOWN && groupToolbarVisible()) scheduleToolbarHide()
+        if (groupMode && event.keyCode == KeyEvent.KEYCODE_MENU) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                if (groupToolbarVisible() && embedLoaded) hideGroupToolbar() else focusToolbar()
+            }
+            return true
+        }
         if (groupMode && event.keyCode in setOf(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE)) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 when (event.keyCode) {
@@ -807,14 +882,29 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
             if (event.action == KeyEvent.ACTION_DOWN) focusWebPage()
             return true
         }
-        if (!toolbarFocused && surface.handleRemote(event, ::focusToolbar)) {
+        if (!toolbarFocused && !(groupMode && fullscreenView != null) && surface.handleRemote(event, ::focusToolbar)) {
             if (event.action == KeyEvent.ACTION_DOWN) scheduleToolbarHide()
             return true
         }
         return super.dispatchKeyEvent(event)
     }
 
+    private fun exitGroupFullscreen() {
+        val view = fullscreenView ?: return
+        fullscreenView = null
+        root.removeView(view)
+        val callback = fullscreenCallback
+        fullscreenCallback = null
+        callback?.onCustomViewHidden()
+        restoreImmersiveMode()
+        if (!closing) {
+            showGroupToolbar()
+            focusWebPage()
+        }
+    }
+
     private fun exitFullscreen(layout: LinearLayout) {
+        if (groupMode) { exitGroupFullscreen(); return }
         val view = fullscreenView ?: return
         fullscreenView = null
         surface.removeView(view)
@@ -837,6 +927,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
     }
 
     override fun onPause() {
+        groupTouchActive = false
         if (groupMode && !closing && SyncPlay.inGroup) { SyncPlay.requestPause(); syncPause() }
         video?.pause()
         if (embedMode && ::toolbar.isInitialized) {

@@ -7,16 +7,18 @@
   let wanted = false, pendingMs = __NOVA_START_MS__;
   let video = null, lastPlayAttempt = 0, playInFlight = false, lastMeasuredMs = pendingMs;
   const validTime = t => Number.isFinite(t) && t >= 0 && t <= 172800;
-  function eligible(v) {
+  function eligible(v, requireVisible = true) {
     return v.isConnected && !v.srcObject && Number.isFinite(v.duration) &&
       v.duration >= 60 && v.duration <= 172800 &&
       (runtimeMs < 600000 || Math.abs(v.duration*1000-runtimeMs) <= Math.max(180000,runtimeMs*.12)) &&
-      v.clientWidth >= innerWidth * .45 && v.clientHeight >= innerHeight * .25;
+      (!requireVisible || (v.clientWidth >= innerWidth * .45 && v.clientHeight >= innerHeight * .25));
   }
   function select() {
-    if (video && eligible(video)) return video;
+    // Fullscreen custom views may temporarily have zero layout dimensions.
+    // Keep the same, still connected and duration-validated video.
+    if (video && eligible(video,false)) return video;
     if (video) { pendingMs=lastMeasuredMs; video=null; }
-    const candidates = Array.from(document.querySelectorAll('video')).filter(eligible)
+    const candidates = Array.from(document.querySelectorAll('video')).filter(v => eligible(v,true))
       .sort((a,b) => b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight);
     // Don't guess between two equally prominent videos.
     if (candidates.length > 1 && candidates[1].clientWidth*candidates[1].clientHeight >
