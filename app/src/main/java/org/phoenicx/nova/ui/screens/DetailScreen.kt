@@ -537,8 +537,8 @@ private fun ActionRow(
     seasonName: String? = null,
 ) {
     val scope = rememberCoroutineScope()
-    val context = androidx.compose.ui.platform.LocalContext.current
     val tv = org.phoenicx.nova.NovaApp.instance.isTv
+    val megaPlayAction = detailMegaPlayAction(item, nextUp)
     // TV: the buttons stay inside the page and move to a second line if they don't fit (never cut or squeezed)
     // Phones: one line that slides sideways
     val rowMod = Modifier.onFocusChanged { f -> if (f.hasFocus) onFocusRow() }
@@ -562,14 +562,8 @@ private fun ActionRow(
             else -> "Play"
         }
         NovaButton(label.trim(), Icons.Filled.PlayArrow, primary = true, focusRequester = playRequester, compact = tv) { onPlay(false) }
-        val embedItem = if (item.isSeries) nextUp else item
-        if (tv && embedItem != null && (embedItem.isEpisode || embedItem.type == "Movie")) {
-            NovaButton("MegaPlay embed", compact = true) {
-                org.phoenicx.nova.player.WebPlaybackActivity.start(
-                    context, embedItem.id, embed = true,
-                    startTicks = if (embedItem.played) 0L else embedItem.playbackPositionTicks,
-                )
-            }
+        if (tv && megaPlayAction != null) {
+            MegaPlayDetailButton(megaPlayAction, compact = true)
         }
         if (!item.isSeries && item.playbackPositionTicks > 0 && !item.played) {
             NovaButton("From Start", Icons.Outlined.Replay, compact = tv) { onPlay(true) }
@@ -593,6 +587,21 @@ private fun ActionRow(
             onChanged(item.copy(isFavorite = v))
             scope.launch { runCatching { api.setFavorite(item.id, v) } }
         }
+    }
+    // Keep the labeled action visible on phones, below the existing scrolling row.
+    if (!tv && megaPlayAction != null) {
+        Spacer(Modifier.height(10.dp))
+        MegaPlayDetailButton(megaPlayAction, compact = false)
+    }
+}
+
+@Composable
+private fun MegaPlayDetailButton(action: DetailMegaPlayAction, compact: Boolean) {
+    val context = LocalContext.current
+    NovaButton("Open in MegaPlay", compact = compact) {
+        org.phoenicx.nova.player.WebPlaybackActivity.start(
+            context, action.itemId, embed = true, startTicks = action.startTicks,
+        )
     }
 }
 

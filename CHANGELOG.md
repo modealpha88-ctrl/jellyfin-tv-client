@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.24
+
+- Show a labeled Open in MegaPlay action on phone and tablet movie and episode detail pages, below the existing playback controls.
+- Keep the equivalent TV action and existing saved-position behavior.
+- Leave normal Play, download, watch state and server authentication unchanged.
+
 ## 1.0.22
 
 - Introduce Silvrflix TV with a navy theme, silver wordmark and updated TV and phone artwork.
