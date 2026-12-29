@@ -50,9 +50,9 @@ jobs:
     name: Build and publish tagged release
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-      (github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Release Silvrflix TV v1.0.22')
+      (github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Release Silvrflix TV v1.0.23')
     env:
-      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.22' }}
+      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.23' }}
     needs: validate
     runs-on: ubuntu-latest
     permissions:
