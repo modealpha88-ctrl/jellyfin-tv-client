@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.22
+
+- Introduce Silvrflix TV with a navy theme, silver wordmark and updated TV and phone artwork.
+- Suggest https://silvrflix.devs.surf on first sign-in while retaining saved server addresses.
+- Keep the production package and signing configuration for upgrades from v1.0.21.
+- Publish one APK for Android phones, tablets, Android TV and Google TV through [silvrflix-app](https://github.com/modealpha88-ctrl/silvrflix-app/releases/latest).
+
 ## 1.0.17
 
 - Synchronize Home catalogs with the server, with genre and franchise collections and a watchlist.

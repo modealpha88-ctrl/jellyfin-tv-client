@@ -1,14 +1,16 @@
-# Silvrflix TV
+# Silvrflix for Android and Android TV
 
-[Download the Android TV APK](https://silvr.devs.surf/#silvrflix-tv) · [Open Silvrflix](https://silvrflix.devs.surf)
+[Download the APK](https://silvr.devs.surf/#silvrflix-tv) · [GitHub releases](https://github.com/modealpha88-ctrl/silvrflix-app/releases/latest) · [Open Silvrflix](https://silvrflix.devs.surf)
 
-A dedicated native Android TV client for a Jellyfin server with D-pad navigation, Jellyfin API playback, and a documented plugin compatibility layer.
+One APK runs on Android phones, tablets, Android TV and Google TV. Use touch or a D-pad remote. The launcher label is **Silvrflix TV**.
+
+To upgrade from Jellyfin TV Client, install the signed release over the existing app. The package remains `com.modealpha88.jellyfintv`. Debug builds use a separate package.
 
 ## Build
 
 Run `gradle assembleDebug`. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
-On first launch, confirm [Silvrflix](https://silvrflix.devs.surf) or enter your own Jellyfin server URL. Existing profiles keep their saved server. The app is a native Android TV client with D-pad navigation, Jellyfin API playback, and plugin compatibility tracked in `docs/plugin-compatibility.md`.
+On first launch, confirm [Silvrflix](https://silvrflix.devs.surf) or enter your own Jellyfin server URL. Existing profiles keep their saved server. See [plugin compatibility](docs/plugin-compatibility.md) for supported server features.
 
 ## Signing
 
