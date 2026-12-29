@@ -1,4 +1,6 @@
-# Silvrflix TV\n\n[Download the Android TV APK](https://silvr.devs.surf/#silvrflix-tv) · [Open Silvrflix](https://silvrflix.devs.surf)
+# Silvrflix TV
+
+[Download the Android TV APK](https://silvr.devs.surf/#silvrflix-tv) · [Open Silvrflix](https://silvrflix.devs.surf)
 
 A dedicated native Android TV client for a Jellyfin server with D-pad navigation, Jellyfin API playback, and a documented plugin compatibility layer.
 
@@ -25,4 +27,6 @@ Pull requests and `main` pushes run validation in GitHub Actions. To publish an 
 
 See [docs/releasing.md](docs/releasing.md) for signing, tagging, and rollback procedures.
 
-## Artwork\n\nThe navy launcher icon and TV banner use the Silvrflix mark and wordmark. Original app based on PHOENIXA by Hanson.\n
+## Artwork
+
+The navy launcher icon and TV banner use the Silvrflix mark and wordmark. Original app based on PHOENIXA by Hanson.
