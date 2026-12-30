@@ -113,7 +113,8 @@ internal class MegaPlayAnimePlaybackApi(private val api: JellyfinApi) {
 
         val launch = request("POST", "/AnimePlayback/Launch", JSONObject().put("LaunchTicket", ticket),
             expectedStatus = 200).asObject()
-        val target = validateAnimePlaybackLaunch(launch, series, episode, language, expiresAt, preferences)
+        val target = validateAnimePlaybackLaunch(launch, series, episode, language, expiresAt, preferences,
+            allowTvProviders = device == "android-tv")
         assertSession()
         if (target.expiresAt <= System.currentTimeMillis()) throw AnimePlaybackException(410, "HandoffExpiredOrInvalid")
         return target
@@ -187,17 +188,46 @@ internal fun validateAnimePlaybackLaunch(
     language: String,
     expiresAt: Long,
     preferences: AnimePlaybackPreferences,
+    allowTvProviders: Boolean = false,
 ): AnimePlaybackLaunch {
     val receivedExpiry = parseExpiry(response.optString("ExpiresAt"))
     val receivedEpisode = response.optString("Episode").toBigDecimalOrNull()
     val autoNext = response.opt("AutoNext") as? Boolean
-    if (response.optString("Transport") != "iframe" || response.optString("Provider") != "anixo" ||
-        response.optString("ExpectedOrigin") != ANIXO_PLAYER_ORIGIN ||
+    if (response.optString("Transport") != "iframe" ||
         response.optString("Series").toIntOrNull() != series || receivedEpisode?.compareTo(episode) != 0 ||
         response.optString("Language") != language || receivedExpiry != expiresAt || autoNext != preferences.autoNext
     ) throw invalidResponse()
 
     val embedUrl = response.opt("EmbedUrl") as? String ?: throw invalidResponse()
+    val provider = response.optString("Provider")
+    val origin = response.optString("ExpectedOrigin")
+    if (allowTvProviders && provider in setOf("aniflow", "megaplay")) {
+        // Only accept a documented external ID route. Never load an arbitrary URL or query.
+        val expected = if (provider == "aniflow") "https://api.aniflow.cc" else "https://megaplay.buzz"
+        if (origin != expected || embedUrl.length > 512 || !embedUrl.startsWith("$expected/")) throw invalidResponse()
+        val parsed = embedUrl.toHttpUrlOrNull() ?: throw invalidResponse()
+        val segments = parsed.pathSegments
+        val flow = provider == "aniflow"
+        val prefix = if (flow) listOf("embed", "anime") else listOf("stream")
+        val ids = segments.drop(prefix.size)
+        val audio = if (language == "dub") "english" else "japanese"
+        if (parsed.fragment != null || segments.take(prefix.size) != prefix || ids.size != 4 ||
+            ids[0] !in setOf("ani", "mal") || !ids[1].matches(Regex("[1-9][0-9]{0,8}")) ||
+            ids[2] != episode.stripTrailingZeros().toPlainString() ||
+            ids[3] != (if (flow) "audio=\"$audio\"" else language)) throw invalidResponse()
+        // Rebuild the same validated identity shape used by legacy Anixo handoffs.
+        val mapped = "$ANIXO_PLAYER_ORIGIN/embed/${ids[0]}/${ids[1]}/${ids[2]}"
+            .toHttpUrlOrNull()!!.newBuilder().addQueryParameter("track", language)
+            .addQueryParameter("autoSkipIntro", if (preferences.skipIntro) "1" else "0")
+            .addQueryParameter("autoSkipOutro", if (preferences.skipOutro) "1" else "0")
+        when (preferences.source) {
+            "sora" -> mapped.addQueryParameter("server", "1")
+            "zozo" -> mapped.addQueryParameter("server", "2")
+        }
+        return AnimePlaybackLaunch(series, episode, language, mapped.build().toString(),
+            ANIXO_PLAYER_ORIGIN, expiresAt, preferences.autoNext)
+    }
+    if (provider != "anixo" || origin != ANIXO_PLAYER_ORIGIN) throw invalidResponse()
     val url = embedUrl.takeIf { it.length <= 512 && it.startsWith("$ANIXO_PLAYER_ORIGIN/") }?.toHttpUrlOrNull()
         ?: throw invalidResponse()
     val parts = url.pathSegments

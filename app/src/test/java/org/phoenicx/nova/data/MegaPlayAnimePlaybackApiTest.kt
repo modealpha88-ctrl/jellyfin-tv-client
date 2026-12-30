@@ -79,6 +79,33 @@ class MegaPlayAnimePlaybackApiTest {
         assertNull(parseExpiry("2026-12-12T12:00:00"))
     }
 
+    @Test fun fallbackKeepsExternalIdentityAndTrack() {
+        val ticket = validate(fixture())
+        val routes = AnimeRoute.automatic("dub")
+        assertEquals(listOf("KATANA", "FLOW", "KITTY", "YURI", "BUZZ", "MEGAPLAY", "ANIXO"), routes.map { it.name })
+        assertEquals(AnimeRoute.ZURI, AnimeRoute.automatic("sub")[4])
+        assertEquals("https://api.aniflow.cc/embed/anime/ani/700001/7/audio=%22english%22?server=katana&startAt=75",
+            ticket.forRoute(routes.first(), BigDecimal("75.9")).embedUrl)
+        assertEquals("https://megaplay.buzz/stream/ani/700001/7/dub",
+            ticket.forRoute(AnimeRoute.MEGAPLAY, null).embedUrl)
+        assertEquals(ticket.embedUrl, ticket.forRoute(AnimeRoute.ANIXO, null).embedUrl)
+        assertThrows(IllegalArgumentException::class.java) { ticket.forRoute(AnimeRoute.ZURI, null) }
+    }
+
+    @Test fun tvAcceptsOnlyMatchingProviderIdentity() {
+        fun launch(url: String) = validateAnimePlaybackLaunch(
+            fixture().put("Provider", "aniflow").put("ExpectedOrigin", "https://api.aniflow.cc")
+                .put("EmbedUrl", url), 700002, episode, "dub", requireNotNull(parseExpiry(expires)),
+            preferences, allowTvProviders = true)
+        val url = "https://api.aniflow.cc/embed/anime/mal/64340/7/audio=%22english%22?server=flow"
+        assertEquals("https://megaplay.buzz/stream/mal/64340/7/dub",
+            launch(url).forRoute(AnimeRoute.MEGAPLAY, null).embedUrl)
+        for (bad in listOf(url.replace("/7/", "/8/"), url.replace("english", "japanese"),
+            url.replace(".cc/", ".cc.invalid/"))) {
+            assertThrows(AnimePlaybackException::class.java) { launch(bad) }
+        }
+    }
+
     private fun fixture() = JSONObject()
         .put("Transport", "iframe").put("Provider", "anixo").put("ExpectedOrigin", ANIXO_PLAYER_ORIGIN)
         .put("Series", 700002).put("Episode", 7).put("Language", "dub")
