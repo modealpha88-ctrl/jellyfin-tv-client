@@ -96,13 +96,22 @@ class MegaPlayAnimePlaybackApiTest {
         fun launch(url: String) = validateAnimePlaybackLaunch(
             fixture().put("Provider", "aniflow").put("ExpectedOrigin", "https://api.aniflow.cc")
                 .put("EmbedUrl", url), 700002, episode, "dub", requireNotNull(parseExpiry(expires)),
-            preferences, allowTvProviders = true)
+            preferences, allowAlternateProviders = true)
         val url = "https://api.aniflow.cc/embed/anime/mal/64340/7/audio=%22english%22?server=flow"
         assertEquals("https://megaplay.buzz/stream/mal/64340/7/dub",
             launch(url).forRoute(AnimeRoute.MEGAPLAY, null).embedUrl)
         for (bad in listOf(url.replace("/7/", "/8/"), url.replace("english", "japanese"),
             url.replace(".cc/", ".cc.invalid/"))) {
             assertThrows(AnimePlaybackException::class.java) { launch(bad) }
+        }
+    }
+
+    @Test fun startsWithAniFlowForBothTracksAndKeepsAnixoLast() {
+        for (track in listOf("sub", "dub")) {
+            val routes = AnimeRoute.automatic(track)
+            assertEquals(AnimeRoute.KATANA, routes.first())
+            assertEquals(listOf(AnimeRoute.MEGAPLAY, AnimeRoute.ANIXO), routes.takeLast(2))
+            assertEquals(routes.size, routes.distinct().size)
         }
     }
 

@@ -59,7 +59,8 @@ class AnimePlaybackActivity : ImmersiveActivity() {
     private var manual: AnimeRoute? = null
     private var attempt = 0
     private val order by lazy { AnimeRoute.automatic(language) }
-    private val route get() = manual ?: if (app.isTv) order[attempt] else AnimeRoute.ANIXO
+    private val route get() = manual ?: order[attempt]
+    private val attempts = mutableListOf<String>()
     private var recoveryJob: Job? = null
     private lateinit var retry: Button
     private lateinit var restart: Button
@@ -161,7 +162,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
                 textSize = 18f
                 maxLines = 2
             })
-            addView(actions)
+            if (app.isTv) addView(actions) else addView(android.widget.HorizontalScrollView(this@AnimePlaybackActivity).apply { addView(actions) })
         }
         status = TextView(this).apply {
             setTextColor(Color.WHITE)
@@ -181,7 +182,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
     }
 
     private fun chooseServer() {
-        if (!app.isTv || closing || !serverButton.isEnabled || serverButton.visibility != View.VISIBLE) return
+        if (closing || !serverButton.isEnabled || serverButton.visibility != View.VISIBLE) return
         val choices = order + listOf(AnimeRoute.SORA, AnimeRoute.ZOZO)
         val labels = listOf("Automatic · AniFlow first") + choices.map { it.label } + "Playback details"
         android.app.AlertDialog.Builder(this)
@@ -209,22 +210,27 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         android.app.AlertDialog.Builder(this)
             .setTitle("Playback details")
             .setMessage("${route.label} · WebView $version\n${video?.mode ?: "Provider player"}\nMode: ${if (manual == null) "Automatic" else "Manual"}\n" +
+                "v1.0.28 · Server attempts\n" + (attempts + route.label).joinToString("\n") + "\n\n" +
                 "Recent request errors (may include unrelated resources)\n$recent")
             .setPositiveButton("Reload") { _, _ -> resolvePlayback() }
             .setNegativeButton("Close", null).show()
     }
 
-    private fun tryNext(): Boolean {
-        if (!app.isTv || manual != null || closing || attempt >= order.lastIndex ||
+    private fun tryNext(reason: String): Boolean {
+        if (manual != null || closing || attempt >= order.lastIndex ||
             !playbackApi.isCurrentSession()) return false
         reporter?.protectForFailover()
+        attempts.add("${route.label} · $reason")
         attempt++
         resolvePlayback(advance = true)
         return true
     }
 
     private fun resolvePlayback(advance: Boolean = false) {
-        if (!advance) attempt = 0
+        if (!advance) {
+            attempt = 0
+            attempts.clear()
+        }
         if (closing) return
         if (!playbackApi.isCurrentSession()) {
             showError("The Jellyfin session changed. Reopen the episode from Anime Hub.", canRetry = false)
@@ -288,12 +294,10 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         if (app.isTv && applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             browser.post { android.util.Log.d("TVAudioSync", "engine=anime hardwareAccelerated=${browser.isHardwareAccelerated}") }
         }
-        if (app.isTv) {
-            syncButton.visibility = View.VISIBLE
-            serverButton.text = route.label
-            serverButton.visibility = View.VISIBLE
-            serverButton.isEnabled = true
-        }
+        if (app.isTv) syncButton.visibility = View.VISIBLE
+        serverButton.text = route.label
+        serverButton.visibility = View.VISIBLE
+        serverButton.isEnabled = true
         val activeGeneration = ++generation
         reporter = AnimeProfileProgressReporter(playbackApi, launch, resumeSeconds) {
             if (!closing && activeGeneration == generation) showStatus("Jellyfin could not save the latest progress.")
@@ -306,7 +310,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             // Anixo creates a replacement media element asynchronously after a server tap.
             // A TV remote gesture may no longer be active when that element starts.
-            mediaPlaybackRequiresUserGesture = !app.isTv
+            mediaPlaybackRequiresUserGesture = false
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
             setGeolocationEnabled(false)
@@ -400,10 +404,11 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         showResumeHint()
         startupJob = lifecycleScope.launch {
             delay(if (app.isTv) 20_000L else 30_000L)
-            while (app.isTv && activeGeneration == generation && !closing &&
+            while (activeGeneration == generation && !closing &&
                 !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) delay(1000L)
             if (activeGeneration == generation && !closing) {
-                if (tryNext()) return@launch
+                if (video?.ownsPlayback == true || reporter?.hasPlayback == true) return@launch
+                if (tryNext("startup timeout")) return@launch
                 showStatus("The player has not confirmed playback yet. Use the iframe’s Play control or retry.")
                 retry.visibility = View.VISIBLE
             }
@@ -424,7 +429,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         val type = event.optString("type")
         if (type == "aniembed:error" || type == "error" || type == "CONTENT_UNAVAILABLE" ||
             event.optString("code") == "CONTENT_UNAVAILABLE") {
-            if (tryNext()) return
+            if (tryNext("player error")) return
             if (!app.isTv) {
                 failPlayer("${route.label} could not play this episode. Try again.")
                 return
@@ -473,7 +478,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
     }
 
     private fun failPlayer(message: String) {
-        if (tryNext()) return
+        if (tryNext("load failure")) return
         reporter?.finish()
         disposePlayer()
         showError(message)

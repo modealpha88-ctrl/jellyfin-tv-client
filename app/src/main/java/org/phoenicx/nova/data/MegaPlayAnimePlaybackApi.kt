@@ -114,7 +114,7 @@ internal class MegaPlayAnimePlaybackApi(private val api: JellyfinApi) {
         val launch = request("POST", "/AnimePlayback/Launch", JSONObject().put("LaunchTicket", ticket),
             expectedStatus = 200).asObject()
         val target = validateAnimePlaybackLaunch(launch, series, episode, language, expiresAt, preferences,
-            allowTvProviders = device == "android-tv")
+            allowAlternateProviders = device in DEVICES)
         assertSession()
         if (target.expiresAt <= System.currentTimeMillis()) throw AnimePlaybackException(410, "HandoffExpiredOrInvalid")
         return target
@@ -188,7 +188,7 @@ internal fun validateAnimePlaybackLaunch(
     language: String,
     expiresAt: Long,
     preferences: AnimePlaybackPreferences,
-    allowTvProviders: Boolean = false,
+    allowAlternateProviders: Boolean = false,
 ): AnimePlaybackLaunch {
     val receivedExpiry = parseExpiry(response.optString("ExpiresAt"))
     val receivedEpisode = response.optString("Episode").toBigDecimalOrNull()
@@ -201,7 +201,7 @@ internal fun validateAnimePlaybackLaunch(
     val embedUrl = response.opt("EmbedUrl") as? String ?: throw invalidResponse()
     val provider = response.optString("Provider")
     val origin = response.optString("ExpectedOrigin")
-    if (allowTvProviders && provider in setOf("aniflow", "megaplay")) {
+    if (allowAlternateProviders && provider in setOf("aniflow", "megaplay")) {
         // Only accept a documented external ID route. Never load an arbitrary URL or query.
         val expected = if (provider == "aniflow") "https://api.aniflow.cc" else "https://megaplay.buzz"
         if (origin != expected || embedUrl.length > 512 || !embedUrl.startsWith("$expected/")) throw invalidResponse()
