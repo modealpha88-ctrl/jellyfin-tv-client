@@ -58,7 +58,25 @@ class AnimePlaybackActivity : ImmersiveActivity() {
     private val failures = java.util.ArrayDeque<String>()
     private var manual: AnimeRoute? = null
     private var attempt = 0
-    private val order by lazy { AnimeRoute.automatic(language) }
+    private lateinit var order: List<AnimeRoute>
+    private lateinit var history: ServerHistory
+    private lateinit var panel: SourcePanel
+    private var openedAt = 0L
+    private var firstPosition: BigDecimal? = null
+    private var measured = false
+    private var panelJob: Job? = null
+
+    private fun observePlayback(position: BigDecimal) {
+        if (measured || closing || position.signum() <= 0) return
+        panel.visibility = View.GONE
+        val previous = firstPosition
+        if (previous == null) {
+            firstPosition = position
+        } else if (position > previous) {
+            measured = true
+            history.record(route, true, SystemClock.elapsedRealtime() - openedAt)
+        }
+    }
     private val route get() = manual ?: order[attempt]
     private val attempts = mutableListOf<String>()
     private var recoveryJob: Job? = null
@@ -91,6 +109,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         }
         episode = selectedEpisode
         language = requireNotNull(selectedLanguage)
+        history = ServerHistory(getSharedPreferences("anime_server_history", MODE_PRIVATE), profile, language, series)
         resumeSeconds = intent.getStringExtra(EXTRA_RESUME)?.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }
         playbackApi = MegaPlayAnimePlaybackApi(app.api)
         buildView(intent.getStringExtra(EXTRA_TITLE).orEmpty())
@@ -175,7 +194,11 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         }
         content.addView(controls)
         content.addView(status)
-        content.addView(surface, LinearLayout.LayoutParams(-1, 0, 1f))
+        panel = SourcePanel(this)
+        content.addView(FrameLayout(this).apply {
+            addView(surface, FrameLayout.LayoutParams(-1, -1))
+            addView(panel, FrameLayout.LayoutParams(-1, -1))
+        }, LinearLayout.LayoutParams(-1, 0, 1f))
         root = FrameLayout(this).apply { addView(content, FrameLayout.LayoutParams(-1, -1)) }
         setContentView(root)
         if (app.isTv) back.requestFocus()
@@ -210,15 +233,20 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         android.app.AlertDialog.Builder(this)
             .setTitle("Playback details")
             .setMessage("${route.label} · WebView $version\n${video?.mode ?: "Provider player"}\nMode: ${if (manual == null) "Automatic" else "Manual"}\n" +
-                "v1.0.28 · Server attempts\n" + (attempts + route.label).joinToString("\n") + "\n\n" +
+                "v1.0.29 · Server attempts\n" + (attempts + route.label).joinToString("\n") + "\n\n" +
                 "Recent request errors (may include unrelated resources)\n$recent")
             .setPositiveButton("Reload") { _, _ -> resolvePlayback() }
             .setNegativeButton("Close", null).show()
     }
 
     private fun tryNext(reason: String): Boolean {
-        if (manual != null || closing || attempt >= order.lastIndex ||
-            !playbackApi.isCurrentSession()) return false
+        if (closing || !playbackApi.isCurrentSession()) return false
+        panel.visibility = View.GONE
+        if (!measured && openedAt > 0L && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+            history.record(route, false, SystemClock.elapsedRealtime() - openedAt)
+            measured = true
+        }
+        if (manual != null || attempt >= order.lastIndex) return false
         reporter?.protectForFailover()
         attempts.add("${route.label} · $reason")
         attempt++
@@ -230,6 +258,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         if (!advance) {
             attempt = 0
             attempts.clear()
+            order = history.order()
         }
         if (closing) return
         if (!playbackApi.isCurrentSession()) {
@@ -244,7 +273,8 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         retry.visibility = View.GONE
         retry.isEnabled = true
         restart.visibility = View.GONE
-        showStatus("Opening ${route.label}…")
+        status.visibility = View.GONE
+        panel.show(manual?.let { listOf(it) } ?: order.drop(attempt), language)
         val device = when {
             app.isTv -> "android-tv"
             app.isTablet -> "android-tablet"
@@ -289,6 +319,9 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         } catch (_: RuntimeException) {
             return false
         }
+        openedAt = SystemClock.elapsedRealtime()
+        measured = false
+        firstPosition = null
         player = browser
         failures.clear()
         if (app.isTv && applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
@@ -381,6 +414,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
             video = InAppVideo(root, browser, launch.expectedOrigin, "anime-player", { show ->
                 controls.visibility = if (show) View.VISIBLE else View.GONE
                 if (!show) {
+                    panel.visibility = View.GONE
                     surface.hidePointer()
                     status.visibility = View.GONE
                     startupJob?.cancel()
@@ -391,6 +425,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
                 }
             }) { ms, paused, ended ->
                 if (!closing && activeGeneration == generation && playbackApi.isCurrentSession()) {
+                    if (!paused && !ended) observePlayback(BigDecimal.valueOf(ms, 3))
                     val type = if (ended) "aniembed:ended" else if (paused) "aniembed:pause" else "aniembed:timeupdate"
                     val event = JSONObject().put("type", type).put("currentTime", ms / 1000.0).put("paused", paused)
                     reporter?.acceptTrustedMessage(event.toString(), SystemClock.elapsedRealtime())?.let {
@@ -401,7 +436,13 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         }
         browser.loadDataWithBaseURL("$BRIDGE_ORIGIN/anime-player/", iframePage(launch, activeGeneration), "text/html", "UTF-8", null)
         browser.requestFocus()
-        showResumeHint()
+        panelJob = lifecycleScope.launch {
+            delay(5000)
+            if (activeGeneration == generation && !closing && panel.visibility == View.VISIBLE) {
+                panel.visibility = View.GONE
+                showResumeHint()
+            }
+        }
         startupJob = lifecycleScope.launch {
             delay(if (app.isTv) 20_000L else 30_000L)
             while (activeGeneration == generation && !closing &&
@@ -451,7 +492,9 @@ class AnimePlaybackActivity : ImmersiveActivity() {
             recoveryJob?.cancel()
             recoveryJob = null
         }
+        if (update != null && update.playing && !update.ended) observePlayback(update.positionSeconds)
         if (active.hasPlayback) {
+            panel.visibility = View.GONE
             startupJob?.cancel()
             retry.visibility = View.GONE
             if (update == null && active.awaitingResume) showResumeHint()
@@ -485,6 +528,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
     }
 
     private fun showError(message: String, canRetry: Boolean = true) {
+        panel.visibility = View.GONE
         showStatus(message)
         retry.visibility = if (canRetry) View.VISIBLE else View.GONE
         restart.visibility = View.GONE
@@ -548,9 +592,11 @@ class AnimePlaybackActivity : ImmersiveActivity() {
 
     private fun disposePlayer() {
         if (::syncButton.isInitialized) syncButton.visibility = View.GONE
+        generation++
+        panelJob?.cancel()
+        panel.visibility = View.GONE
         video?.release()
         video = null
-        generation++
         recoveryJob?.cancel()
         recoveryJob = null
         startupJob?.cancel()
