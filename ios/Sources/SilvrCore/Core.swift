@@ -93,8 +93,8 @@ public struct MediaItem: Codable, Identifiable, Hashable, Sendable {
 }
 public struct ItemPage: Codable, Sendable { public let Items: [MediaItem]; public let TotalRecordCount: Int? }
 private struct LoginResult: Decodable {
-    struct User: Decodable { let Id: String; let Name: String }
-    let AccessToken: String; let User: User
+    struct AuthenticatedUser: Decodable { let Id: String; let Name: String }
+    let AccessToken: String; let User: AuthenticatedUser
 }
 public struct Playback: Sendable {
     public let url: URL
