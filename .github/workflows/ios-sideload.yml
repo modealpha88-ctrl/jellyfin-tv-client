@@ -1,0 +1,26 @@
+name: Silvrflix iOS sideload
+on:
+  push:
+    branches: [ios-native-sideload]
+    paths: ['ios/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test core
+        working-directory: ios
+        run: swift test
+      - name: Build unsigned iOS IPA
+        if: ${{ hashFiles('ios/scripts/build-ipa.sh') != '' }}
+        run: bash ios/scripts/build-ipa.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('ios/output/*.ipa') != '' }}
+        with:
+          name: Silvrflix-iOS-unsigned
+          path: ios/output/
+          if-no-files-found: error
