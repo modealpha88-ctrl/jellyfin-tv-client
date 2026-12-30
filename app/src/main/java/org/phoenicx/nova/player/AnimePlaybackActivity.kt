@@ -36,6 +36,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.phoenicx.nova.NovaApp
+import org.phoenicx.nova.data.AnimeRoute
+import org.phoenicx.nova.data.forRoute
 import org.phoenicx.nova.data.AnimePlaybackException
 import org.phoenicx.nova.data.AnimePlaybackLaunch
 import org.phoenicx.nova.data.AnimePlaybackPreferences
@@ -54,7 +56,10 @@ class AnimePlaybackActivity : ImmersiveActivity() {
     private lateinit var serverButton: Button
     private var video: InAppVideo? = null
     private val failures = java.util.ArrayDeque<String>()
-    private var preferredSource = "auto"
+    private var manual: AnimeRoute? = null
+    private var attempt = 0
+    private val order by lazy { AnimeRoute.automatic(language) }
+    private val route get() = manual ?: if (app.isTv) order[attempt] else AnimeRoute.ANIXO
     private var recoveryJob: Job? = null
     private lateinit var retry: Button
     private lateinit var restart: Button
@@ -136,9 +141,9 @@ class AnimePlaybackActivity : ImmersiveActivity() {
             }
         }
         serverButton = Button(this).apply {
-            text = "Anixo server"
+            text = "Servers"
             visibility = View.GONE
-            setOnClickListener { chooseAnixoServer() }
+            setOnClickListener { chooseServer() }
         }
         actions.addView(back)
         actions.addView(serverButton)
@@ -175,18 +180,18 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         if (app.isTv) back.requestFocus()
     }
 
-    private fun chooseAnixoServer() {
+    private fun chooseServer() {
         if (!app.isTv || closing || !serverButton.isEnabled || serverButton.visibility != View.VISIBLE) return
-        // These are initial server preferences. Anixo can switch again inside the iframe.
-        val choices = listOf("auto", "sora", "zozo")
+        val choices = order + listOf(AnimeRoute.SORA, AnimeRoute.ZOZO)
+        val labels = listOf("Automatic · AniFlow first") + choices.map { it.label } + "Playback details"
         android.app.AlertDialog.Builder(this)
-            .setTitle("Anixo playback")
-            .setItems(arrayOf("Automatic", "Sora", "Zozo", "Playback details")) { _, index ->
-                if (index == choices.size) {
+            .setTitle("Server · ${route.label}")
+            .setItems(labels.toTypedArray()) { _, index ->
+                if (index == labels.lastIndex) {
                     showDetails()
                     return@setItems
                 }
-                preferredSource = choices[index]
+                manual = choices.getOrNull(index - 1)
                 resolvePlayback()
             }
             .setNegativeButton("Cancel", null)
@@ -203,13 +208,23 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         val recent = failures.joinToString("\n").ifEmpty { "No resource errors reported" }
         android.app.AlertDialog.Builder(this)
             .setTitle("Playback details")
-            .setMessage("Anixo · WebView $version\n${video?.mode ?: "Provider player"}\nInitial preference: $preferredSource\n" +
+            .setMessage("${route.label} · WebView $version\n${video?.mode ?: "Provider player"}\nMode: ${if (manual == null) "Automatic" else "Manual"}\n" +
                 "Recent request errors (may include unrelated resources)\n$recent")
             .setPositiveButton("Reload") { _, _ -> resolvePlayback() }
             .setNegativeButton("Close", null).show()
     }
 
-    private fun resolvePlayback() {
+    private fun tryNext(): Boolean {
+        if (!app.isTv || manual != null || closing || attempt >= order.lastIndex ||
+            !playbackApi.isCurrentSession()) return false
+        reporter?.protectForFailover()
+        attempt++
+        resolvePlayback(advance = true)
+        return true
+    }
+
+    private fun resolvePlayback(advance: Boolean = false) {
+        if (!advance) attempt = 0
         if (closing) return
         if (!playbackApi.isCurrentSession()) {
             showError("The Jellyfin session changed. Reopen the episode from Anime Hub.", canRetry = false)
@@ -223,7 +238,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         retry.visibility = View.GONE
         retry.isEnabled = true
         restart.visibility = View.GONE
-        showStatus("Preparing playback…")
+        showStatus("Opening ${route.label}…")
         val device = when {
             app.isTv -> "android-tv"
             app.isTablet -> "android-tablet"
@@ -236,7 +251,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
                 }
                 if (reporter === previous) reporter = null
                 val launch = playbackApi.launch(series, episode, language, device,
-                    AnimePlaybackPreferences(source = preferredSource))
+                    AnimePlaybackPreferences(source = route.preference)).forRoute(route, resumeSeconds)
                 if (closing || !playbackApi.isCurrentSession()) return@launch
                 if (launch.expiresAt <= System.currentTimeMillis()) {
                     showError("The launch expired. Try again.")
@@ -275,6 +290,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         }
         if (app.isTv) {
             syncButton.visibility = View.VISIBLE
+            serverButton.text = route.label
             serverButton.visibility = View.VISIBLE
             serverButton.isEnabled = true
         }
@@ -302,14 +318,14 @@ class AnimePlaybackActivity : ImmersiveActivity() {
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (view === player) recordFailure("WebView error ${error.errorCode}")
                 if (view === player && request.url.toString() == launch.embedUrl) {
-                    failPlayer("Anixo could not be reached. Try again.")
+                    failPlayer("${route.label} could not be reached. Try again.")
                 }
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
                 if (view === player) recordFailure("HTTP ${response.statusCode}")
                 if (view === player && request.url.toString() == launch.embedUrl) {
-                    failPlayer("Anixo could not open this episode. Try again.")
+                    failPlayer("${route.label} could not open this episode. Try again.")
                 }
             }
 
@@ -383,8 +399,9 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         browser.requestFocus()
         showResumeHint()
         startupJob = lifecycleScope.launch {
-            delay(30_000)
+            delay(if (app.isTv) 20_000L else 30_000L)
             if (activeGeneration == generation && !closing) {
+                if (tryNext()) return@launch
                 showStatus("The player has not confirmed playback yet. Use the iframe’s Play control or retry.")
                 retry.visibility = View.VISIBLE
             }
@@ -403,9 +420,11 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         }
         if (video?.ownsPlayback == true) return
         val type = event.optString("type")
-        if (type == "aniembed:error" || type == "error") {
+        if (type == "aniembed:error" || type == "error" || type == "CONTENT_UNAVAILABLE" ||
+            event.optString("code") == "CONTENT_UNAVAILABLE") {
+            if (tryNext()) return
             if (!app.isTv) {
-                failPlayer("Anixo could not play this episode. Try again.")
+                failPlayer("${route.label} could not play this episode. Try again.")
                 return
             }
             // An error from one upstream is not terminal. Keep the iframe, its menu
@@ -414,7 +433,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
             if (recoveryJob == null) recoveryJob = lifecycleScope.launch {
                 delay(5000)
                 if (activeGeneration == generation && !closing) {
-                    showStatus("Playback stalled. Choose Anixo server to retry or view playback details.")
+                    showStatus("Playback stalled. Choose another server to retry or view playback details.")
                     retry.visibility = View.VISIBLE
                 }
             }
@@ -452,6 +471,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
     }
 
     private fun failPlayer(message: String) {
+        if (tryNext()) return
         reporter?.finish()
         disposePlayer()
         showError(message)
@@ -493,7 +513,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         if (video?.key(event) == true) return true
         if (video?.ownsPlayback == true) return super.dispatchKeyEvent(event)
         if (app.isTv && fullscreenView != null && !closing && event.keyCode == KeyEvent.KEYCODE_MENU) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) chooseAnixoServer()
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) chooseServer()
             return true
         }
         if (app.isTv && fullscreenSurface?.handleRemote(event) { false } == true) return true
@@ -624,7 +644,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
                 <!doctype html>
                 <html><head>
                   <meta name="viewport" content="width=device-width,initial-scale=1">
-                  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-src https://anixo.buzz">
+                  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-src ${launch.expectedOrigin}">
                   <style>html,body{margin:0;background:#000;height:100%}iframe{display:block;border:0;width:100%;height:100%}</style>
                   <script>
                   window.addEventListener('message', function(e) {
@@ -636,6 +656,20 @@ class AnimePlaybackActivity : ImmersiveActivity() {
                       try { event = JSON.parse(event); } catch (_) { return; }
                     }
                     if (!event || typeof event !== 'object' || Array.isArray(event)) return;
+                    if ($origin !== "https://anixo.buzz" && !event.novaVideo && !event.novaSample) {
+                      const body = event.data && typeof event.data === 'object' ? event.data : event;
+                      const kind = String(event.event || event.type || '').replace(/^(aniflow|aniembed):/, '');
+                      if (kind === 'error' || kind === 'CONTENT_UNAVAILABLE' || body.code === 'CONTENT_UNAVAILABLE') {
+                        event = {type:'error'};
+                      } else if (kind === 'complete' || kind === 'ended') {
+                        event = {type:'aniembed:ended'};
+                      } else if (['progress','watching-log','time','timeupdate','play','pause','playing'].includes(kind)) {
+                        const t = body.currentTime != null ? body.currentTime : (body.time != null ? body.time : body.position);
+                        if (typeof t !== 'number' || !Number.isFinite(t)) return;
+                        event = {type:kind === 'pause' ? 'aniembed:pause' : 'aniembed:timeupdate',
+                          currentTime:t, duration:body.duration, paused:body.paused};
+                      } else return;
+                    }
                     try {
                       const payload = JSON.stringify({generation: $generation, event});
                       if (payload.length <= $MAX_MESSAGE) window.$BRIDGE.postMessage(payload);
@@ -643,7 +677,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
                   });
                   </script>
                 </head><body>
-                  <iframe id="anime-player" title="Anixo" src="$url"
+                  <iframe id="anime-player" title="Anime player" src="$url"
                     allow="autoplay; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="no-referrer"></iframe>
                 </body></html>
             """.trimIndent()
