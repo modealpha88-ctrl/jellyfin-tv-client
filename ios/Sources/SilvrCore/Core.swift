@@ -50,8 +50,8 @@ public struct ServerAddress: Codable, Hashable, Sendable {
         }
         guard let resolved, owns(resolved), var c = URLComponents(url: resolved, resolvingAgainstBaseURL: false) else { throw SilvrError.untrustedStream }
         var items = c.queryItems ?? []
-        items.removeAll { $0.name.lowercased() == "api_key" }
-        items.append(URLQueryItem(name: "api_key", value: token))
+        items.removeAll { ["api_key","apikey"].contains($0.name.lowercased()) }
+        items.append(URLQueryItem(name: "ApiKey", value: token))
         c.queryItems = items
         guard let url = c.url else { throw SilvrError.untrustedStream }
         return url
@@ -145,7 +145,6 @@ public final class JellyfinAPI: @unchecked Sendable {
         var req = URLRequest(url: address.url(path, query: query))
         req.httpMethod = method
         req.setValue(auth(), forHTTPHeaderField: "Authorization")
-        req.setValue(auth(), forHTTPHeaderField: "X-Emby-Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body { req.httpBody = try JSONSerialization.data(withJSONObject: body); req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let (data, response) = try await transport.data(for: req)

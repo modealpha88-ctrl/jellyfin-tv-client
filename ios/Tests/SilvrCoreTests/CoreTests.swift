@@ -21,7 +21,7 @@ final class CoreTests: XCTestCase {
         XCTAssertThrowsError(try address.streamURL("https://elsewhere.example/video.m3u8", token: "not-leak"))
         let result = try address.streamURL("/Videos/abc/master.m3u8?MediaSourceId=x", token: "token")
         XCTAssertEqual(result.host, "silvrflix.devs.surf")
-        XCTAssertTrue(result.absoluteString.contains("api_key=token"))
+        XCTAssertTrue(result.absoluteString.contains("ApiKey=token"))
     }
     func testPlaybackProgressDoesNotEraseResumeBeforePlaying() {
         var p = PositionGuard(resume: 500000000)
