@@ -25,7 +25,7 @@ internal enum class AnimeRoute(val label: String) {
 internal fun AnimePlaybackLaunch.forRoute(route: AnimeRoute, resume: BigDecimal?): AnimePlaybackLaunch {
     val url = embedUrl.toHttpUrl()
     val parts = url.pathSegments
-    val key = parts[1] + "/" + parts[2] + "/" + episode.stripTrailingZeros().toPlainString()
+    val key = parts[1] + "/" + parts[2].toInt() + "/" + episode.stripTrailingZeros().toPlainString()
     val origin: String
     val target: String
     when (route) {

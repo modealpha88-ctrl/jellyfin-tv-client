@@ -400,6 +400,8 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         showResumeHint()
         startupJob = lifecycleScope.launch {
             delay(if (app.isTv) 20_000L else 30_000L)
+            while (app.isTv && activeGeneration == generation && !closing &&
+                !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) delay(1000L)
             if (activeGeneration == generation && !closing) {
                 if (tryNext()) return@launch
                 showStatus("The player has not confirmed playback yet. Use the iframe’s Play control or retry.")
@@ -510,6 +512,10 @@ class AnimePlaybackActivity : ImmersiveActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (app.isTv && !closing && event.keyCode == KeyEvent.KEYCODE_MENU && video?.ownsPlayback == true) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) chooseServer()
+            return true
+        }
         if (video?.key(event) == true) return true
         if (video?.ownsPlayback == true) return super.dispatchKeyEvent(event)
         if (app.isTv && fullscreenView != null && !closing && event.keyCode == KeyEvent.KEYCODE_MENU) {
