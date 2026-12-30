@@ -322,7 +322,10 @@ fun AnimeCatalogDetailScreen(nav: Navigator, input: HubAnime) {
     val catalog = remember(api.server, api.userId) { MegaPlayCatalogApi(api) }
     val profileKey = remember(catalog) { NovaApp.instance.prefs.activeKey }
     var episodeQuery by rememberSaveable(input.key) { mutableStateOf("") }
-    var newest by rememberSaveable(input.key) { mutableStateOf(false) }
+    var sort by rememberSaveable(input.key) { mutableStateOf("Smart order") }
+    var thumbnails by rememberSaveable(input.key) { mutableStateOf(true) }
+    var hideWatched by rememberSaveable(input.key) { mutableStateOf(false) }
+    var block by rememberSaveable(input.key) { mutableStateOf(-1) }
     var episodeFilter by rememberSaveable(input.key) { mutableStateOf("All") }
     val playbackSupported = remember(context) { AnimePlaybackActivity.isSupported(context) }
     val scope = rememberCoroutineScope()
@@ -412,41 +415,86 @@ fun AnimeCatalogDetailScreen(nav: Navigator, input: HubAnime) {
             val available = detail?.episodes.orEmpty()
             val marks = profile?.history.orEmpty().filter { it.series == id }
                 .sortedBy { it.updated }.associateBy { it.episode.stripTrailingZeros() }
+            fun rangeOf(ep: HubEpisode) = (ep.number.toInt() - 1).coerceAtLeast(0) / 50
+            val ranges = available.map { rangeOf(it) }.distinct().sorted()
+            val last = marks.values.maxByOrNull { it.updated }?.episode ?: BigDecimal.ZERO
+            val fresh = available.filter { (it.sub || it.dub) && marks[it.number.stripTrailingZeros()]?.let { m ->
+                m.watched || (m.position ?: BigDecimal.ZERO).signum() > 0 } != true }
+            val next = (fresh.filter { it.number > last }.minByOrNull { it.number } ?: fresh.minByOrNull { it.number })?.number
+            fun group(ep: HubEpisode): Int {
+                val mark = marks[ep.number.stripTrailingZeros()]
+                return when {
+                    mark?.watched == true -> 3
+                    (mark?.position ?: BigDecimal.ZERO) >= BigDecimal.ONE -> 0
+                    next != null && next.compareTo(ep.number) == 0 -> 1
+                    else -> 2
+                }
+            }
             val eps = available.distinctBy { it.number.stripTrailingZeros() }.filter { ep ->
                 val number = ep.number.stripTrailingZeros()
                 val query = episodeQuery.trim()
                 val matches = if (query.toBigDecimalOrNull() != null) number.compareTo(BigDecimal(query)) == 0
                     else ep.title.contains(query, ignoreCase = true)
-                matches && when (episodeFilter) {
+                matches && (block == -1 || rangeOf(ep) == block) &&
+                    (!hideWatched || marks[number]?.watched != true) && when (episodeFilter) {
                     "Watched" -> marks[number]?.watched == true
                     "Unwatched" -> marks[number]?.watched != true
                     "Sub" -> ep.sub
                     "Dub" -> ep.dub
                     else -> true
                 }
-            }.sortedBy { it.number }.let { if (newest) it.asReversed() else it }
+            }.let { list ->
+                when (sort) {
+                    "Smart order" -> list.sortedWith(compareBy<HubEpisode> { group(it) }
+                        .thenByDescending { if (group(it) == 0) marks[it.number.stripTrailingZeros()]?.updated else null }
+                        .thenBy { it.number })
+                    "Newest first" -> list.sortedByDescending { it.number }
+                    else -> list.sortedBy { it.number }
+                }
+            }
             if (available.isNotEmpty()) item(key = "episode-controls") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionTitle("Episodes · ${eps.size} of ${available.size}")
-                    NovaTextField(episodeQuery, { episodeQuery = it }, label = "",
+                    NovaTextField(episodeQuery, { episodeQuery = it; block = -1 }, label = "",
                         placeholder = "Find episode by number or title", modifier = Modifier.fillMaxWidth())
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item { NovaButton(if (newest) "Newest first" else "Oldest first", compact = true,
-                            onClick = { newest = !newest }) }
+                        item { NovaButton(sort, compact = true, onClick = {
+                            sort = when (sort) { "Smart order" -> "Oldest first"; "Oldest first" -> "Newest first"; else -> "Smart order" }
+                        }) }
+                        item { NovaButton("Hide watched", primary = hideWatched, compact = true, onClick = {
+                            hideWatched = !hideWatched
+                            if (hideWatched && episodeFilter == "Watched") episodeFilter = "All"
+                        }) }
+                        item { NovaButton(if (thumbnails) "Thumbnails" else "Compact", compact = true, onClick = { thumbnails = !thumbnails }) }
+                    }
+                    if (ranges.size > 1) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(listOf(-1) + ranges) { b ->
+                            NovaButton(if (b < 0) "All episodes" else "%03d–%03d".format(b * 50 + 1, b * 50 + 50),
+                                compact = true, primary = b == block, onClick = { block = b })
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(listOf("All", "Sub", "Dub", "Unwatched", "Watched")) { option ->
                             NovaButton(option, primary = episodeFilter == option, compact = true,
-                                onClick = { episodeFilter = option })
+                                onClick = { episodeFilter = option; if (option == "Watched") hideWatched = false })
                         }
                         item { NovaButton("Reset", compact = true, onClick = {
                             episodeQuery = ""
                             episodeFilter = "All"
-                            newest = false
+                            sort = "Smart order"
+                            thumbnails = true
+                            hideWatched = false
+                            block = -1
                         }) }
                     }
                     if (eps.isEmpty()) Text("No matching episodes", color = Nova.TextDim)
                 }
             }
-            items(eps, key = { it.number.stripTrailingZeros().toPlainString() }) { ep ->
+            items(eps.size, key = { eps[it].number.stripTrailingZeros().toPlainString() }) { index ->
+                val ep = eps[index]
+                if (sort == "Smart order" && (index == 0 || group(eps[index - 1]) != group(ep))) {
+                    SectionTitle(listOf("Continue watching", "Next unwatched", "Unwatched", "Watched")[group(ep)])
+                }
                 val number = ep.number.stripTrailingZeros()
                 val episodeLabel = number.toPlainString()
                 val mark = marks[number]
@@ -455,8 +503,12 @@ fun AnimeCatalogDetailScreen(nav: Navigator, input: HubAnime) {
                 val hasTrack = ep.sub || ep.dub
                 val wholeEpisode = number.scale() <= 0 && number.signum() > 0 && number < catalogEpisodeLimit
                 Column(Modifier.fillMaxWidth().background(Nova.Surface).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Episode $episodeLabel · ${ep.title}", color = Nova.Text)
-                    val details = listOfNotNull(if (ep.sub) "SUB" else null, if (ep.dub) "DUB" else null, "Watched".takeIf { watched })
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (thumbnails) AsyncImage(model = ep.thumbnail ?: anime.backdrop ?: anime.poster,
+                            contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(112.dp, 63.dp))
+                        Text("$episodeLabel · ${ep.title}", color = Nova.Text)
+                    }
+                    val details = listOfNotNull(if (ep.sub) "SUB" else null, if (ep.dub) "DUB" else null, ep.airDate, "Watched".takeIf { watched })
                     if (details.isNotEmpty()) Text(details.joinToString(" · "), color = Nova.TextDim)
                     if (playbackSupported && hasTrack && number.scale() > 0) {
                         Text("Anime Hub playback supports whole episode numbers.", color = Nova.TextDim)

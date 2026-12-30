@@ -116,11 +116,23 @@ internal class AnimeProfileProgressReporter(
 
     private val pending = Channel<AnimePlaybackUpdate>(Channel.CONFLATED)
     private var closed = false
+    private var watchedSaved = false
+    suspend fun markWatched(): Boolean {
+        if (!closed) {
+            val update = progress.finalUpdate() ?: return false
+            pending.trySend(update.copy(playing = false, ended = true, writeNow = true))
+            closed = true
+            pending.close()
+        }
+        writer.join()
+        return watchedSaved
+    }
     private val writer = CoroutineScope(Dispatchers.Main.immediate).launch {
         for (update in pending) {
             if (!playbackApi.isCurrentSession()) break
             try {
                 playbackApi.saveProgress(launch, update.positionSeconds, update.ended)
+                if (update.ended) watchedSaved = true
             } catch (_: IOException) {
                 if (playbackApi.isCurrentSession()) onSaveError()
             }

@@ -19,7 +19,8 @@ data class HubAnime(
     val key: String get() = seriesId?.let { "series-$it" } ?: aniId?.let { "ani-$it" } ?: "title-$title"
 }
 data class HubPage(val items: List<HubAnime>, val hasNext: Boolean, val complete: Boolean = true)
-data class HubEpisode(val number: BigDecimal, val title: String, val sub: Boolean, val dub: Boolean)
+data class HubEpisode(val number: BigDecimal, val title: String, val sub: Boolean, val dub: Boolean,
+    val thumbnail: String? = null, val airDate: String? = null)
 data class HubDetail(val show: HubAnime, val episodes: List<HubEpisode>)
 data class HubListEntry(val series: Int, val status: String, val favorite: Boolean, val rating: Int?)
 data class HubHistory(val series: Int, val episode: BigDecimal, val watched: Boolean, val started: Boolean,
@@ -110,7 +111,9 @@ class MegaPlayCatalogApi(private val api: JellyfinApi) {
         val anime = show(o.getJSONObject("Show"))
         val episodes = o.optJSONArray("Episodes").objects().mapNotNull { ep ->
             ep.dec("Number")?.let { HubEpisode(it, ep.str("Title") ?: "Episode $it",
-                ep.str("Sub") != null, ep.str("Dub") != null) }
+                ep.str("Sub") != null, ep.str("Dub") != null,
+                art(ep.str("Thumbnail") ?: ep.str("Image") ?: ep.str("Still")),
+                (ep.str("AirDate") ?: ep.str("Aired") ?: ep.str("ReleaseDate"))?.take(10)) }
         }
         return HubDetail(anime, episodes)
     }

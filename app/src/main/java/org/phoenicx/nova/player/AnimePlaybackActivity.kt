@@ -1,5 +1,8 @@
 package org.phoenicx.nova.player
 
+import org.phoenicx.nova.data.MegaPlayCatalogApi
+import org.phoenicx.nova.data.HubEpisode
+import org.phoenicx.nova.data.adjacent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -112,7 +115,19 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         history = ServerHistory(getSharedPreferences("anime_server_history", MODE_PRIVATE), profile, language, series)
         resumeSeconds = intent.getStringExtra(EXTRA_RESUME)?.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }
         playbackApi = MegaPlayAnimePlaybackApi(app.api)
-        buildView(intent.getStringExtra(EXTRA_TITLE).orEmpty())
+        buildView()
+        lifecycleScope.launch {
+            val catalog = MegaPlayCatalogApi(app.api)
+            try {
+                episodes = catalog.detail(series).episodes
+                for (m in catalog.profile().history.filter { it.series == series && !it.watched }.sortedByDescending { it.updated }) {
+                    m.position?.takeIf { it.signum() > 0 && it <= BigDecimal("86400") }?.let {
+                        saved.putIfAbsent(m.episode.stripTrailingZeros(), it)
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { if (episodes.isEmpty()) showStatus("Episode list unavailable. Playback can continue.") }
+        }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (video?.active == true) video?.returnToPage(false) else if (fullscreenView != null) exitFullscreen() else closePlayer()
@@ -122,11 +137,150 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         else showError("Update Android System WebView to play and sync Anime Hub episodes.", canRetry = false)
     }
 
-    private fun buildView(title: String) {
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.BLACK)
+    private val settings by lazy { getSharedPreferences("anime_options", MODE_PRIVATE) }
+    private fun option(key: String) = intent.getStringExtra(EXTRA_PROFILE) + ":" + key
+    private fun enabled(key: String) = settings.getBoolean(option(key), key == "Auto next")
+    private var episodes = emptyList<HubEpisode>()
+    private val saved = mutableMapOf<BigDecimal, BigDecimal>()
+    private var theatre = false
+    private var expanded = false
+    private var observedControls = false
+    private var advancing = false
+    private var finishedEpisode = false
+    private val hide = Runnable {
+        if (!closing && player != null && retry.visibility != View.VISIBLE) {
+            if (controls.hasFocus()) { if (video?.nativeActive == true) video?.focusNative() else focusPlayer() }
+            controls.visibility = View.GONE
         }
+    }
+
+    private fun reveal(timed: Boolean = true) {
+        if (!::controls.isInitialized || closing) return
+        controls.removeCallbacks(hide)
+        controls.visibility = View.VISIBLE
+        controls.bringToFront()
+        if (timed) controls.postDelayed(hide, if (theatre) 1500 else 3000)
+    }
+
+    private fun controller(visible: Boolean) {
+        if (visible) reveal(false) else {
+            controls.removeCallbacks(hide)
+            controls.visibility = View.GONE
+        }
+    }
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN &&
+            video?.nativeActive != true && !observedControls) reveal()
+        return super.dispatchTouchEvent(event)
+    }
+
+    private fun moveTo(target: HubEpisode, audio: String) {
+        if (!playbackApi.isCurrentSession() || closing) return
+        val same = target.number.compareTo(episode) == 0
+        if (!same) {
+            if (!finishedEpisode) resumeSeconds?.let { saved[episode.stripTrailingZeros()] = it }
+            episode = target.number
+            resumeSeconds = saved[episode.stripTrailingZeros()]
+        }
+        if (language != audio) {
+            language = audio
+            history = ServerHistory(getSharedPreferences("anime_server_history", MODE_PRIVATE),
+                requireNotNull(app.prefs.activeKey), language, series)
+        }
+        manual = null
+        resolvePlayback()
+    }
+
+    private fun advance(forward: Boolean, mark: Boolean = false) {
+        val target = episodes.adjacent(episode, forward)
+        if (target == null) {
+            showStatus(if (episodes.isEmpty()) "Episode list unavailable" else "No more episodes in this direction")
+            return
+        }
+        if (if (language == "dub") !target.dub else !target.sub) {
+            showStatus("Episode ${target.number} is unavailable in $language. Switch audio to continue.")
+            return
+        }
+        if (advancing) return
+        advancing = true
+        val token = generation
+        lifecycleScope.launch {
+            val ok = !mark || withTimeoutOrNull(8000L) { reporter?.markWatched() } == true
+            if (token != generation || closing) return@launch
+            advancing = false
+            if (!ok) {
+                showStatus("Could not mark watched. Confirm playback progress or reload and retry.")
+                return@launch
+            }
+            if (mark) completed()
+            moveTo(target, language)
+        }
+    }
+
+    private fun completed() {
+        finishedEpisode = true
+        saved.remove(episode.stripTrailingZeros())
+    }
+
+    private fun ended() {
+        if (finishedEpisode) return
+        completed()
+        val token = generation
+        root.post {
+            if (!closing && generation == token) {
+                if (enabled("Auto next")) advance(true) else showStatus("Episode finished.")
+            }
+        }
+    }
+
+    private fun options() {
+        if (closing || !::order.isInitialized || !playbackApi.isCurrentSession()) return
+        val current = episodes.find { it.number.compareTo(episode) == 0 }
+        val other = if (language == "sub") "dub" else "sub"
+        val items = mutableListOf<Pair<String, () -> Unit>>()
+        fun action(label: String, run: () -> Unit) { items.add(label to run) }
+        action("Provider · ${route.label}") { chooseServer() }
+        if (current != null && (if (other == "dub") current.dub else current.sub))
+            action("Audio · Switch to ${other.uppercase()}") { moveTo(current, other) }
+        if (episodes.adjacent(episode, false) != null) action("Previous episode") { advance(false) }
+        if (episodes.adjacent(episode, true) != null) {
+            action("Next episode") { advance(true) }
+            action("Mark watched & play next") { advance(true, true) }
+        }
+        for (name in listOf("Skip intro", "Skip outro", "Auto next")) {
+            val on = enabled(name)
+            action(name + if (on) "   ✓" else "   · Off") {
+                settings.edit().putBoolean(option(name), !on).apply()
+                if (name != "Auto next") resolvePlayback() else options()
+            }
+        }
+        action(if (theatre) "Exit theatre" else "Theatre") {
+            theatre = !theatre
+            if (theatre) hide.run() else reveal()
+        }
+        if (!app.isTv) action(if (expanded) "Restore orientation" else "Expand player") {
+            expanded = !expanded
+            requestedOrientation = if (expanded) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        if (app.isTv) action("Audio sync") { syncButton.performClick() }
+        action("Close player") { closePlayer() }
+        val token = generation
+        android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("${intent.getStringExtra(EXTRA_TITLE)} · Ep $episode · ${language.uppercase()}")
+            .setItems(items.map { it.first }.toTypedArray()) { _, i ->
+                if (!closing && token == generation) items[i].second()
+            }.show()
+    }
+
+    private fun pill() = android.graphics.drawable.GradientDrawable().apply {
+        cornerRadius = dp(32).toFloat()
+        setColor(0xc0000000.toInt())
+        setStroke(dp(1), 0x38ffffff)
+    }
+
+    private fun buildView() {
         val actions = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         back = Button(this).apply {
             text = "Back"
@@ -165,43 +319,56 @@ class AnimePlaybackActivity : ImmersiveActivity() {
             visibility = View.GONE
             setOnClickListener { chooseServer() }
         }
-        actions.addView(back)
-        actions.addView(serverButton)
-        actions.addView(syncButton)
-        actions.addView(retry)
-        actions.addView(restart)
+        actions.background = pill()
+        val menu = Button(this).apply {
+            text = "Options"
+            setOnClickListener { options() }
+        }
+        for (button in listOf(back, serverButton, menu, retry, restart)) {
+            button.isAllCaps = false
+            button.textSize = 14f
+            button.minWidth = 0
+            button.minimumWidth = 0
+            button.setPadding(dp(15), 0, dp(15), 0)
+            button.setTextColor(Color.WHITE)
+            button.stateListAnimator = null
+            button.background = android.graphics.drawable.StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), pill().apply { setColor(0x66ffffff) })
+                addState(intArrayOf(android.R.attr.state_pressed), pill().apply { setColor(0x66ffffff) })
+                addState(intArrayOf(), android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            }
+            actions.addView(button, LinearLayout.LayoutParams(-2, dp(44)))
+        }
         controls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(5), dp(12), dp(5))
-            setBackgroundColor(0xff151515.toInt())
-            addView(TextView(this@AnimePlaybackActivity).apply {
-                text = listOf(title, "Episode ${episode.stripTrailingZeros().toPlainString()}",
-                    if (language == "dub") "Dub" else "Sub").filter { it.isNotBlank() }.joinToString(" · ")
-                setTextColor(Color.WHITE)
-                textSize = 18f
-                maxLines = 2
+            addView(android.widget.HorizontalScrollView(this@AnimePlaybackActivity).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(actions)
             })
-            if (app.isTv) addView(actions) else addView(android.widget.HorizontalScrollView(this@AnimePlaybackActivity).apply { addView(actions) })
         }
         status = TextView(this).apply {
             setTextColor(Color.WHITE)
-            textSize = 16f
+            textSize = 14f
+            background = pill()
+            visibility = View.GONE
             setPadding(dp(12), dp(8), dp(12), dp(8))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         surface = RemotePointerSurface(this, autoHide = true).apply {
             isFocusableInTouchMode = true
         }
-        content.addView(controls)
-        content.addView(status)
+        controls.addView(status)
         panel = SourcePanel(this)
-        content.addView(FrameLayout(this).apply {
+        root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
             addView(surface, FrameLayout.LayoutParams(-1, -1))
             addView(panel, FrameLayout.LayoutParams(-1, -1))
-        }, LinearLayout.LayoutParams(-1, 0, 1f))
-        root = FrameLayout(this).apply { addView(content, FrameLayout.LayoutParams(-1, -1)) }
+            addView(controls, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+                setMargins(dp(16), dp(12), dp(16), 0)
+            })
+        }
         setContentView(root)
-        if (app.isTv) back.requestFocus()
+        reveal()
     }
 
     private fun chooseServer() {
@@ -265,6 +432,9 @@ class AnimePlaybackActivity : ImmersiveActivity() {
             showError("The Jellyfin session changed. Reopen the episode from Anime Hub.", canRetry = false)
             return
         }
+        advancing = false
+        finishedEpisode = false
+        observedControls = false
         serverButton.isEnabled = false
         launchJob?.cancel()
         val previous = reporter
@@ -287,7 +457,8 @@ class AnimePlaybackActivity : ImmersiveActivity() {
                 }
                 if (reporter === previous) reporter = null
                 val launch = playbackApi.launch(series, episode, language, device,
-                    AnimePlaybackPreferences(source = route.preference)).forRoute(route, resumeSeconds)
+                    AnimePlaybackPreferences(source = route.preference, skipIntro = enabled("Skip intro"),
+                        skipOutro = enabled("Skip outro"))).forRoute(route, resumeSeconds, enabled("Skip intro"), enabled("Skip outro"))
                 if (closing || !playbackApi.isCurrentSession()) return@launch
                 if (launch.expiresAt <= System.currentTimeMillis()) {
                     showError("The launch expired. Try again.")
@@ -383,6 +554,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
                 fullscreenSurface = RemotePointerSurface(this@AnimePlaybackActivity, autoHide = true).also { overlay ->
                     overlay.addView(view, FrameLayout.LayoutParams(-1, -1))
                     root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+                    reveal()
                 }
                 view.requestFocus()
                 restoreImmersiveMode()
@@ -430,9 +602,38 @@ class AnimePlaybackActivity : ImmersiveActivity() {
                     val event = JSONObject().put("type", type).put("currentTime", ms / 1000.0).put("paused", paused)
                     reporter?.acceptTrustedMessage(event.toString(), SystemClock.elapsedRealtime())?.let {
                         resumeSeconds = it.positionSeconds
+                        if (it.ended) this@AnimePlaybackActivity.ended()
                     }
                 }
-            }.also { it.install(resumeSeconds?.movePointRight(3)?.toLong() ?: 0L) }
+            }.also { engine ->
+                engine.onControllerVisibility = { visible -> if (generation == activeGeneration) controller(visible) }
+                engine.install(resumeSeconds?.movePointRight(3)?.toLong() ?: 0L) }
+        }
+        reveal()
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            runCatching {
+                WebViewCompat.addDocumentStartJavaScript(browser, """
+                    (() => {
+                      let last = null;
+                      function sync() {
+                        const bar = document.querySelector('.plyr__controls,.vjs-control-bar,.jw-controlbar,media-control-bar,[data-media-controls],media-controls,.shaka-controls-container,.art-controls,.vds-controls');
+                        let visible = null;
+                        if (bar) {
+                          visible = bar.getBoundingClientRect().height > 0;
+                          for (let el=bar; el && visible; el=el.parentElement) {
+                            const s=getComputedStyle(el);
+                            visible = s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > 0.05;
+                          }
+                        }
+                        if (last !== visible) {
+                          last = visible;
+                          parent.postMessage({novaChrome:visible}, "$BRIDGE_ORIGIN");
+                        }
+                      }
+                      setInterval(sync, 250);
+                    })()
+                """.trimIndent(), setOf(launch.expectedOrigin))
+            }
         }
         browser.loadDataWithBaseURL("$BRIDGE_ORIGIN/anime-player/", iframePage(launch, activeGeneration), "text/html", "UTF-8", null)
         browser.requestFocus()
@@ -462,6 +663,13 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         val envelope = runCatching { JSONObject(data) }.getOrNull() ?: return
         if (envelope.optInt("generation", -1) != activeGeneration) return
         val event = envelope.optJSONObject("event") ?: return
+        if (event.has("novaChrome")) {
+            if (video?.nativeActive != true) {
+                observedControls = !event.isNull("novaChrome")
+                if (observedControls) controller(event.optBoolean("novaChrome")) else reveal()
+            }
+            return
+        }
         if (event.has("novaVideo")) {
             if (fullscreenView == null) video?.receive(event)
             return
@@ -501,7 +709,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
         }
         if (update == null) return
         if (update.ended) {
-            showStatus("Episode finished.")
+            ended()
         } else {
             resumeSeconds = update.positionSeconds
             status.visibility = View.GONE
@@ -536,6 +744,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
     }
 
     private fun showStatus(message: String) {
+        reveal()
         status.text = message
         status.visibility = View.VISIBLE
     }
@@ -561,31 +770,25 @@ class AnimePlaybackActivity : ImmersiveActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (app.isTv && !closing && event.keyCode == KeyEvent.KEYCODE_MENU && video?.ownsPlayback == true) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) chooseServer()
+        if (app.isTv && !closing && player != null && event.keyCode == KeyEvent.KEYCODE_MENU) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) options()
+            return true
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && player != null && video?.nativeActive != true &&
+            (!observedControls || controls.hasFocus())) reveal()
+        if (controls.hasFocus() && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && video?.nativeActive == true) {
+            if (event.action == KeyEvent.ACTION_DOWN) video?.focusNative()
             return true
         }
         if (video?.key(event) == true) return true
-        if (video?.ownsPlayback == true) return super.dispatchKeyEvent(event)
-        if (app.isTv && fullscreenView != null && !closing && event.keyCode == KeyEvent.KEYCODE_MENU) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) chooseServer()
-            return true
-        }
+        if (video?.ownsPlayback == true || controls.hasFocus() && fullscreenView != null) return super.dispatchKeyEvent(event)
         if (app.isTv && fullscreenSurface?.handleRemote(event) { false } == true) return true
         if (app.isTv && player != null && fullscreenView == null && !closing) {
-            if (event.keyCode == KeyEvent.KEYCODE_MENU) {
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    if (event.repeatCount == 0) {
-                        if (controls.hasFocus()) focusPlayer() else serverButton.requestFocus()
-                    }
-                }
-                return true
-            }
             if (controls.hasFocus() && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                 if (event.action == KeyEvent.ACTION_DOWN) focusPlayer()
                 return true
             }
-            if (!controls.hasFocus() && surface.handleRemote(event) { back.requestFocus() }) return true
+            if (!controls.hasFocus() && surface.handleRemote(event) { reveal(); back.requestFocus() }) return true
         }
         return super.dispatchKeyEvent(event)
     }
@@ -638,6 +841,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
     }
 
     override fun onDestroy() {
+        if (::controls.isInitialized) controls.removeCallbacks(hide)
         reporter?.let {
             if (playbackApi.isCurrentSession()) it.finish() else it.cancel()
         }
@@ -713,7 +917,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
                       try { event = JSON.parse(event); } catch (_) { return; }
                     }
                     if (!event || typeof event !== 'object' || Array.isArray(event)) return;
-                    if ($origin !== "https://anixo.buzz" && !event.novaVideo && !event.novaSample) {
+                    if (!("novaChrome" in event) && $origin !== "https://anixo.buzz" && !event.novaVideo && !event.novaSample) {
                       const body = event.data && typeof event.data === 'object' ? event.data : event;
                       const kind = String(event.event || event.type || '').replace(/^(aniflow|aniembed):/, '');
                       if (kind === 'error' || kind === 'CONTENT_UNAVAILABLE' || body.code === 'CONTENT_UNAVAILABLE') {

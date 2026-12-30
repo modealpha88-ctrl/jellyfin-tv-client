@@ -84,10 +84,11 @@ class MegaPlayAnimePlaybackApiTest {
         val routes = AnimeRoute.automatic("dub")
         assertEquals(listOf("KATANA", "FLOW", "KITTY", "YURI", "BUZZ", "MEGAPLAY", "ANIXO"), routes.map { it.name })
         assertEquals(AnimeRoute.ZURI, AnimeRoute.automatic("sub")[4])
-        assertEquals("https://api.aniflow.cc/embed/anime/ani/700001/7/audio=%22english%22?server=katana&startAt=75",
+        assertEquals("https://api.aniflow.cc/embed/anime/ani/700001/7/audio=%22english%22?server=katana&startAt=75&autoskipIntro=0&autoskipOutro=0",
             ticket.forRoute(routes.first(), BigDecimal("75.9")).embedUrl)
         assertEquals("https://megaplay.buzz/stream/ani/700001/7/dub",
             ticket.forRoute(AnimeRoute.MEGAPLAY, null).embedUrl)
+        assertEquals("1", ticket.forRoute(AnimeRoute.BUZZ, null, true, false).embedUrl.substringAfter("autoskipIntro=").substringBefore("&"))
         assertEquals(ticket.embedUrl, ticket.forRoute(AnimeRoute.ANIXO, null).embedUrl)
         assertThrows(IllegalArgumentException::class.java) { ticket.forRoute(AnimeRoute.ZURI, null) }
     }

@@ -22,7 +22,7 @@ internal enum class AnimeRoute(val label: String) {
 
 // The authenticated, validated launch supplies the external ID namespace and number.
 // Never use the Jellyfin catalog series number as a provider ID.
-internal fun AnimePlaybackLaunch.forRoute(route: AnimeRoute, resume: BigDecimal?): AnimePlaybackLaunch {
+internal fun AnimePlaybackLaunch.forRoute(route: AnimeRoute, resume: BigDecimal?, skipIntro: Boolean = false, skipOutro: Boolean = false): AnimePlaybackLaunch {
     val url = embedUrl.toHttpUrl()
     val parts = url.pathSegments
     val key = parts[1] + "/" + parts[2].toInt() + "/" + episode.stripTrailingZeros().toPlainString()
@@ -40,7 +40,8 @@ internal fun AnimePlaybackLaunch.forRoute(route: AnimeRoute, resume: BigDecimal?
             val audio = if (language == "dub") "english" else "japanese"
             val start = resume?.takeIf { it >= BigDecimal.ONE && it <= MAX_ANIME_POSITION_SECONDS }
                 ?.let { "&startAt=${it.toLong()}" }.orEmpty()
-            target = "$origin/embed/anime/$key/audio=%22$audio%22?server=${route.name.lowercase()}$start"
+            target = "$origin/embed/anime/$key/audio=%22$audio%22?server=${route.name.lowercase()}$start" +
+                "&autoskipIntro=${if (skipIntro) 1 else 0}&autoskipOutro=${if (skipOutro) 1 else 0}"
         }
     }
     return AnimePlaybackLaunch(series, episode, language, target, origin, expiresAt, autoNext)

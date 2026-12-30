@@ -35,6 +35,9 @@ internal class InAppVideo(
     private var removeScript: (() -> Unit)? = null
     private var candidate: String? = null
     private var player: ExoPlayer? = null
+    var onControllerVisibility: ((Boolean) -> Unit)? = null
+    fun focusNative() { screen?.requestFocus() }
+    val nativeActive get() = screen != null
     private var screen: PlayerView? = null
     private var controls = false
     private var dismissed = false
@@ -163,6 +166,9 @@ internal class InAppVideo(
         chrome(false)
         val view = PlayerView(context)
         screen = view
+        view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
+            if (screen === view) onControllerVisibility?.invoke(visibility == android.view.View.VISIBLE)
+        })
         view.setBackgroundColor(Color.BLACK)
         view.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
         view.setShowSubtitleButton(true)
@@ -171,6 +177,7 @@ internal class InAppVideo(
         root.addView(view, FrameLayout.LayoutParams(-1, -1))
         view.requestFocus()
         view.showController()
+        onControllerVisibility?.invoke(view.isControllerFullyVisible)
         p.addListener(object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 if (player === p) {
