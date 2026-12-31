@@ -15,6 +15,13 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(item.progress, 0.25)
         XCTAssertEqual(item.UserData?.IsFavorite, true)
         XCTAssertTrue(item.playable)
+        XCTAssertEqual(item.type, "Movie")
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(item)) as? [String: Any]
+        XCTAssertEqual(encoded?["Type"] as? String, "Movie")
+        XCTAssertNil(encoded?["type"])
+        let series = try JSONDecoder().decode(MediaItem.self, from: Data(#"{"Id":"series","Name":"Series","Type":"Series"}"#.utf8))
+        XCTAssertEqual(series.type, "Series")
+        XCTAssertFalse(series.playable)
     }
     func testPlaybackRejectsExternalTranscodeURL() throws {
         let address = try ServerAddress("https://silvrflix.devs.surf/")

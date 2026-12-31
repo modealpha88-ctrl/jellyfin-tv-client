@@ -75,7 +75,7 @@ public struct UserData: Codable, Hashable, Sendable {
 public struct MediaItem: Codable, Identifiable, Hashable, Sendable {
     public let Id: String
     public let Name: String
-    public let Type: String?
+    public let type: String?
     public let Overview: String?
     public let ProductionYear: Int?
     public let RunTimeTicks: Int64?
@@ -85,10 +85,15 @@ public struct MediaItem: Codable, Identifiable, Hashable, Sendable {
     public let ParentIndexNumber: Int?
     public let IsFolder: Bool?
     public let ImageTags: [String:String]?
+    private enum CodingKeys: String, CodingKey {
+        case Id, Name, Overview, ProductionYear, RunTimeTicks, UserData, SeriesName
+        case IndexNumber, ParentIndexNumber, IsFolder, ImageTags
+        case type = "Type"
+    }
     public var id: String { Id }
     public var resumeTicks: Int64 { max(0, UserData?.PlaybackPositionTicks ?? 0) }
     public var progress: Double { guard let duration = RunTimeTicks, duration > 0 else { return 0 }; return min(1, Double(resumeTicks) / Double(duration)) }
-    public var playable: Bool { ["Movie","Episode","Video","MusicVideo"].contains(Type ?? "") }
+    public var playable: Bool { ["Movie","Episode","Video","MusicVideo"].contains(type ?? "") }
     public var subtitle: String { [SeriesName, IndexNumber.map { "Episode \($0)" }, ProductionYear.map { String($0) }].compactMap { $0 }.joined(separator: " · ") }
 }
 public struct ItemPage: Codable, Sendable { public let Items: [MediaItem]; public let TotalRecordCount: Int? }

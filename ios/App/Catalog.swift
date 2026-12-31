@@ -178,7 +178,7 @@ struct DetailScreen: View {
                 if let error { Text(error).font(.footnote).foregroundStyle(.orange) }
                 ForEach(children) { child in
                     NavigationLink {
-                        if child.Type == "Season" { SeasonScreen(api:api,series:shown.id,season:child) } else { DetailScreen(api:api,initial:child) }
+                        if child.type == "Season" { SeasonScreen(api:api,series:shown.id,season:child) } else { DetailScreen(api:api,initial:child) }
                     } label:{ HStack{Image(systemName:"film.stack");Text(child.Name);Spacer();Image(systemName:"chevron.right")} .padding(12).background(Palette.card,in:RoundedRectangle(cornerRadius:10)) }.buttonStyle(.plain)
                 }
             }.padding()
@@ -188,7 +188,7 @@ struct DetailScreen: View {
         .sheet(isPresented:$web){PluginBrowser(api:api,itemID:shown.id)}
     }
     private func load() async {
-        do { item=try await api.detail(initial.id);if shown.Type=="Series"{children=try await api.seasons(shown.id)} }catch{self.error=error.localizedDescription}
+        do { item=try await api.detail(initial.id);if shown.type=="Series"{children=try await api.seasons(shown.id)} }catch{self.error=error.localizedDescription}
     }
     private func toggleFavorite() async {
         favoriteBusy=true;defer{favoriteBusy=false}
