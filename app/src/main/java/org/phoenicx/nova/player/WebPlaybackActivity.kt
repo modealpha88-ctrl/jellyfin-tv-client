@@ -7,6 +7,8 @@ import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
@@ -313,6 +315,21 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
             }.also { addView(it) }
             addView(close)
         }
+        if (embedMode && !groupMode) {
+            val density=resources.displayMetrics.density
+            fun dp(v:Int)=(v*density+.5f).toInt()
+            fun chip(color:Int)=GradientDrawable().apply {setColor(color);cornerRadius=dp(12).toFloat()}
+            toolbar.background=chip(0xdd17171b.toInt());toolbar.setPadding(dp(3),dp(3),dp(3),dp(3))
+            for (i in 0 until toolbar.childCount) (toolbar.getChildAt(i) as? Button)?.apply {
+                isAllCaps=false;textSize=12f;setTextColor(Color.WHITE);minHeight=dp(38);minimumHeight=dp(38);minWidth=0;minimumWidth=0
+                setPadding(dp(10),dp(3),dp(10),dp(3));stateListAnimator=null
+                background=StateListDrawable().apply {
+                    addState(intArrayOf(android.R.attr.state_focused),GradientDrawable().apply{setColor(0xff334c60.toInt());cornerRadius=dp(9).toFloat();setStroke(dp(2),0xff9edbff.toInt())})
+                    addState(intArrayOf(android.R.attr.state_pressed),chip(0xff394755.toInt()))
+                    addState(intArrayOf(),chip(0x00202025))
+                }
+            }
+        }
         if (!embedMode) layout.addView(toolbar)
         surface = RemotePointerSurface(this, autoHide = embedMode).apply {
             isFocusableInTouchMode = embedMode
@@ -327,7 +344,11 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                 isHorizontalScrollBarEnabled = false
                 addView(toolbar)
             }
-            root.addView(groupToolbarHost, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+            val density=resources.displayMetrics.density
+            root.addView(groupToolbarHost, if(groupMode) FrameLayout.LayoutParams(-1,-2,Gravity.TOP)
+                else FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply {
+                    topMargin=(4*density).toInt();marginEnd=(4*density).toInt()
+                })
         }
         setContentView(root)
         if (groupMode) {

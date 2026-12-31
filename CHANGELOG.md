@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.32
+
+- Replace the centered CC dialog with compact dark, corner-anchored player controls, scrollable tabs and inline options.
+- Consistent focus-visible states for touch and TV remote navigation; no modal video dim.
+- Keep existing subtitle cache, timing, appearance, fullscreen and authorization.
+
 ## 1.0.31
 
 - Bring the Silvrflix web shared English subtitle cache to eligible Vidora episodes in the Android and TV embed player. Cached tracks are read across accounts; new searches follow server permissions and quota.

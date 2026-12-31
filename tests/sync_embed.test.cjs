@@ -63,3 +63,13 @@ test('group controls overlay the video and custom fullscreen is permitted',()=>{
  assert.match(s,/if \(!groupTouchActive\) toolbar\.postDelayed\(hideToolbar, CONTROLS_IDLE_MS\)/);
  assert.match(s,/groupToolbarHost\?\.visibility = View\.GONE/);
 });
+
+test('subtitle panel is anchored to the player and keeps controls scrollable without modal dim',()=>{
+ const s=fs.readFileSync(path.join(__dirname,'../app/src/main/java/org/phoenicx/nova/player/VidoraCaptions.kt'),'utf8');
+ assert.match(s,/PopupWindow\(shell,/);
+ assert.match(s,/showAtLocation\(root,Gravity.TOP or Gravity.END/);
+ assert.match(s,/ScrollView\(activity\)/);
+ assert.match(s,/setOnDismissListener\{panel=null;refresh=null\}/);
+ assert.match(s,/isOutsideTouchable=true/);
+ assert.doesNotMatch(s,/AlertDialog\.Builder/);
+});

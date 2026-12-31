@@ -1,14 +1,14 @@
 package org.phoenicx.nova.player
 
-import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Button
+import android.widget.PopupWindow
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -41,7 +41,7 @@ internal class VidoraCaptions(
     private var styleDirty=true
     private var enabled=false
     private var requested=false
-    private var panel:AlertDialog?=null
+    private var panel:PopupWindow?=null
     private var pane=0
     private var refresh: (()->Unit)?=null
     private var variant=prefs.getString(base+"variant:"+itemId,"primary") ?: "primary"
@@ -141,40 +141,82 @@ internal class VidoraCaptions(
         caption.visibility=View.VISIBLE;raise()
     }
     private fun label(text:String,bold:Boolean=false)=TextView(activity).apply {
-        this.text=text;setTextColor(0xfff2f4f9.toInt());textSize=14f
-        if(bold)setTypeface(typeface,Typeface.BOLD);setPadding(dp(5f),dp(6f),dp(5f),dp(6f))
+        this.text=text;setTextColor(0xfff2f4f9.toInt());textSize=13f
+        if(bold)setTypeface(typeface,Typeface.BOLD);setPadding(dp(4f),dp(5f),dp(4f),dp(5f))
+    }
+    private fun buttonBackground()=StateListDrawable().apply {
+        addState(intArrayOf(-android.R.attr.state_enabled),rounded(0xff24242a.toInt(),8f))
+        addState(intArrayOf(android.R.attr.state_focused),GradientDrawable().apply {
+            setColor(0xff36546a.toInt());cornerRadius=dp(8f).toFloat();setStroke(dp(2f),0xff9edbff.toInt())
+        })
+        addState(intArrayOf(android.R.attr.state_pressed),rounded(0xff37495a.toInt(),8f))
+        addState(intArrayOf(android.R.attr.state_selected),rounded(0xff343941.toInt(),8f))
+        addState(intArrayOf(),rounded(0xff29292f.toInt(),8f))
     }
     private fun btn(text:String,onClick:()->Unit)=Button(activity).apply {
-        this.text=text;isAllCaps=false;setTextColor(Color.WHITE);textSize=14f;minHeight=dp(44f)
-        setOnClickListener{onClick()}
+        this.text=text;isAllCaps=false;setTextColor(Color.WHITE);textSize=13f
+        minHeight=dp(40f);minimumHeight=dp(40f);minWidth=0;minimumWidth=0
+        setPadding(dp(10f),dp(4f),dp(10f),dp(4f));background=buttonBackground()
+        stateListAnimator=null;setOnClickListener{onClick()}
+        isFocusable=true
     }
     fun showSettings() {
-        if(disposed || panel?.isShowing==true)return
-        val shell=LinearLayout(activity).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(14f),dp(8f),dp(14f),dp(10f));setBackgroundColor(0xff202127.toInt())}
-        val tabs=LinearLayout(activity).apply {orientation=LinearLayout.HORIZONTAL}
-        val content=LinearLayout(activity).apply {orientation=LinearLayout.VERTICAL}
-        val scroll=ScrollView(activity).apply {isFillViewport=false;addView(content)}
-        shell.addView(tabs);shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        val dialog=AlertDialog.Builder(activity).setTitle("Subtitles").setView(shell).setPositiveButton("Done",null).create()
-        panel=dialog
+        if(disposed || panel?.isShowing==true || root.width<=0 || root.height<=0)return
+        val shell=LinearLayout(activity).apply {
+            orientation=LinearLayout.VERTICAL;setPadding(dp(10f),dp(8f),dp(10f),dp(10f))
+            background=GradientDrawable().apply {setColor(0xf8202025.toInt());cornerRadius=dp(16f).toFloat();setStroke(dp(1f),0xff424249.toInt())}
+        }
+        val heading=LinearLayout(activity).apply {orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+        heading.addView(label("Subtitles",true).apply{textSize=16f},LinearLayout.LayoutParams(0,-2,1f))
+        heading.addView(btn("×"){panel?.dismiss()}.apply{contentDescription="Close subtitle settings";textSize=18f},LinearLayout.LayoutParams(dp(40f),dp(40f)))
+        val tabs=LinearLayout(activity).apply {
+            orientation=LinearLayout.HORIZONTAL;background=rounded(0xff121216.toInt(),10f)
+            setPadding(dp(3f),dp(3f),dp(3f),dp(3f))
+        }
+        val content=LinearLayout(activity).apply {orientation=LinearLayout.VERTICAL;setPadding(0,dp(5f),0,dp(8f))}
+        val scroll=ScrollView(activity).apply {
+            isFillViewport=false;isVerticalScrollBarEnabled=true;isScrollbarFadingEnabled=false
+            addView(content)
+        }
+        shell.addView(heading);shell.addView(tabs,LinearLayout.LayoutParams(-1,-2))
+        shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        // The player keeps its full viewport and the CC panel occupies only a corner.
+        val width=(root.width-dp(16f)).coerceAtMost(dp(340f)).coerceAtLeast(dp(200f))
+        val height=(root.height-dp(60f)).coerceAtMost(dp(370f)).coerceAtLeast(dp(140f))
+        val popup=PopupWindow(shell,width,height,true).apply {
+            setBackgroundDrawable(rounded(Color.TRANSPARENT));isOutsideTouchable=true
+            elevation=dp(12f).toFloat();inputMethodMode=PopupWindow.INPUT_METHOD_NOT_NEEDED
+            isClippingEnabled=true
+        }
+        panel=popup
         fun draw() {
+            val focused=(shell.findFocus() as? Button)?.text?.toString()
             content.removeAllViews();tabs.removeAllViews()
             for((i,name) in listOf("Tracks","Timing","Appearance").withIndex()) {
-                tabs.addView(btn(name){pane=i;scroll.scrollTo(0,0);draw()}.apply {isSelected=pane==i;alpha=if(pane==i)1f else .72f},LinearLayout.LayoutParams(0,-2,1f))
+                tabs.addView(btn(name){pane=i;scroll.scrollTo(0,0);draw()}.apply {
+                    isSelected=pane==i;setTextColor(if(pane==i)0xffb6e2ff.toInt() else Color.WHITE);textSize=12f
+                    setPadding(dp(3f),dp(4f),dp(3f),dp(4f))
+                },LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=if(i<2)dp(3f) else 0})
             }
-            fun action(name:String,enabled:Boolean=true,run:()->Unit){content.addView(btn(name,run).apply{isEnabled=enabled},LinearLayout.LayoutParams(-1,-2))}
-            fun pick(label:String,key:String,default:String,values:List<String>,preview:TextView) {
-                action("$label: "+choice(key,default,values)) {
-                    AlertDialog.Builder(activity).setTitle(label).setSingleChoiceItems(values.toTypedArray(),values.indexOf(choice(key,default,values))){d,i ->
-                        set(key,values[i]);d.dismiss();draw()
-                    }.setNegativeButton("Cancel",null).show()
-                }
+            fun action(name:String,enabled:Boolean=true,run:()->Unit) {
+                content.addView(btn(name,run).apply{isEnabled=enabled;alpha=if(enabled)1f else .55f;gravity=Gravity.CENTER_VERTICAL or Gravity.START},LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(5f)})
+            }
+            fun options(title:String,values:List<String>,selected:Int,onSelect:(Int)->Unit) {
+                content.removeAllViews();scroll.scrollTo(0,0)
+                action("‹  $title"){draw()}
+                values.forEachIndexed {i,value -> action((if(i==selected)"✓  " else "")+value){onSelect(i);draw()} }
+                content.getChildAt((selected+1).coerceAtLeast(0))?.requestFocus()
+            }
+            fun pick(label:String,key:String,default:String,values:List<String>) {
+                val selected=choice(key,default,values)
+                action("$label: $selected  ›") {options(label,values,values.indexOf(selected)){i->set(key,values[i])}}
             }
             fun slider(label:String,key:String,default:Int,min:Int,max:Int,step:Int,preview:TextView,suffix:String="%") {
                 val value=this@VidoraCaptions.label("$label: ${number(key,default,min,max)}$suffix",true);content.addView(value)
                 content.addView(SeekBar(activity).apply {
                     this.max=(max-min)/step;progress=(number(key,default,min,max)-min)/step
-                    contentDescription=label
+                    contentDescription=label;progressTintList=android.content.res.ColorStateList.valueOf(0xff9edbff.toInt())
+                    thumbTintList=android.content.res.ColorStateList.valueOf(0xff9edbff.toInt())
                     setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
                         override fun onStartTrackingTouch(s:SeekBar){}
                         override fun onStopTrackingTouch(s:SeekBar){}
@@ -186,23 +228,27 @@ internal class VidoraCaptions(
             }
             when(pane){
                 0->{
-                    action("Silvrflix captions: "+if(enabled)"On" else "Off",!requested) {
-                        if(track!=null){enable(!enabled);draw()}else prepare(false)
-                    }
+                    val row=LinearLayout(activity).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+                    row.addView(label("Silvrflix captions",true),LinearLayout.LayoutParams(0,-2,1f))
+                    row.addView(btn(if(enabled)"On" else "Off"){if(track!=null){enable(!enabled);draw()}else prepare(false)}.apply{
+                        isEnabled=!requested;isSelected=enabled;if(enabled)setTextColor(0xff9edbff.toInt())
+                    })
+                    content.addView(row)
                     val variants=track?.variants.orEmpty()
-                    action("English track: "+(variants.firstOrNull{it.id==variant}?.label?.take(42) ?: "Not loaded"),!requested && variants.isNotEmpty()) {
-                        AlertDialog.Builder(activity).setTitle("English track").setSingleChoiceItems(variants.map{it.label}.toTypedArray(),variants.indexOfFirst{it.id==variant}){d,i ->
-                            d.dismiss();if(variants[i].id!=variant)prepare(true,variants[i].id)
-                        }.setNegativeButton("Cancel",null).show()
+                    action("English track: "+(variants.firstOrNull{it.id==variant}?.label?.take(36) ?: "Not loaded")+"  ›",!requested && variants.isNotEmpty()) {
+                        options("English track",variants.map{it.label},variants.indexOfFirst{it.id==variant}){i->if(variants[i].id!=variant)prepare(true,variants[i].id)}
                     }
                     action("Find another subtitle",!requested){prepare(false,alternate=track!=null)}
-                    content.addView(label(status));content.addView(label("Turn off Vidora's own captions to avoid duplicates. Cached tracks are shared by eligible accounts."))
+                    content.addView(label(status).apply{setTextColor(0xffb9b9c1.toInt());background=rounded(0xff19191e.toInt(),6f)})
+                    content.addView(label("Turn off Vidora’s own captions to avoid duplicates.").apply{setTextColor(0xffb9b9c1.toInt())})
                 }
                 1->{
                     content.addView(label("Subtitle delay: "+String.format(java.util.Locale.US,"%+.1fs",delay),true))
                     fun shift(value:Double){delay=value.coerceIn(-30.0,30.0);prefs.edit().putFloat(base+"delay:"+itemId+":"+variant,delay.toFloat()).apply();render();draw()}
-                    action("Earlier −0.5s"){shift(delay-.5)}
-                    action("Later +0.5s"){shift(delay+.5)}
+                    val shifts=LinearLayout(activity).apply{orientation=LinearLayout.HORIZONTAL}
+                    shifts.addView(btn("−0.5s"){shift(delay-.5)},LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(4f)})
+                    shifts.addView(btn("+0.5s"){shift(delay+.5)},LinearLayout.LayoutParams(0,-2,1f))
+                    content.addView(shifts)
                     action("Reset timing"){shift(0.0)}
                     content.addView(label("Positive delay displays captions later. Timing is remembered per episode and track."))
                 }
@@ -210,23 +256,27 @@ internal class VidoraCaptions(
                     val preview=label("Sample subtitles").apply{gravity=Gravity.CENTER}
                     style(preview,18f);content.addView(preview)
                     slider("Font size","size",100,65,180,5,preview)
-                    pick("Font","font","Sans-serif",listOf("Sans-serif","Serif","Monospace"),preview)
-                    pick("Weight","weight","Bold",listOf("Regular","Bold"),preview)
-                    pick("Text color","textColor","White",listOf("White","Yellow","Sky blue","Black"),preview)
+                    pick("Font","font","Sans-serif",listOf("Sans-serif","Serif","Monospace"))
+                    pick("Weight","weight","Bold",listOf("Regular","Bold"))
+                    pick("Text color","textColor","White",listOf("White","Yellow","Sky blue","Black"))
                     slider("Text opacity","textOpacity",100,50,100,5,preview)
-                    pick("Background","backgroundColor","Black",listOf("Black","Navy","White"),preview)
+                    pick("Background","backgroundColor","Black",listOf("Black","Navy","White"))
                     slider("Background opacity","backgroundOpacity",79,0,100,5,preview)
-                    pick("Text edge","edge","Shadow",listOf("None","Shadow","Outline"),preview)
+                    pick("Text edge","edge","Shadow",listOf("None","Shadow","Outline"))
                     slider("Height from bottom","position",15,4,40,1,preview)
                     action("Reset appearance"){val edit=prefs.edit();for(key in listOf("size","font","weight","textColor","textOpacity","backgroundColor","backgroundOpacity","edge","position"))edit.remove(base+key);edit.apply();styleDirty=true;render();draw()}
                 }
             }
+            if(focused!=null) {
+                val buttons=(0 until content.childCount).map {content.getChildAt(it)}+
+                    (0 until tabs.childCount).map {tabs.getChildAt(it)}
+                (buttons.filterIsInstance<Button>().firstOrNull{it.text.toString()==focused} ?: tabs.getChildAt(pane))?.requestFocus()
+            }
         }
-        refresh={if(dialog.isShowing)draw()}
-        dialog.setOnDismissListener{panel=null;refresh=null}
-        draw();dialog.show()
-        val dm=activity.resources.displayMetrics
-        dialog.window?.setLayout(dm.widthPixels.coerceAtMost(dp(460f))-dp(12f),(dm.heightPixels*.82f).toInt())
-        dialog.window?.setBackgroundDrawable(rounded(0xff202127.toInt()))
+        refresh={if(popup.isShowing)draw()}
+        popup.setOnDismissListener{panel=null;refresh=null}
+        draw()
+        popup.showAtLocation(root,Gravity.TOP or Gravity.END,dp(8f),dp(52f))
+        tabs.getChildAt(pane)?.requestFocus()
     }
 }
