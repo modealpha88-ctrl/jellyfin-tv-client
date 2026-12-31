@@ -95,6 +95,9 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
     private var browser: WebView? = null
     private var video: InAppVideo? = null
     private var nativeProgress: ((EmbedProgress) -> Unit)? = null
+    private var captions: VidoraCaptions? = null
+    private var captionButton: Button? = null
+    private var playbackProfile: String? = null
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private lateinit var root: FrameLayout
@@ -105,7 +108,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
     private val hideToolbar = Runnable {
         if (groupMode) {
             if (embedLoaded && !groupTouchActive) hideGroupToolbar()
-        } else if (embedLoaded && !toolbar.hasFocus()) toolbar.visibility = View.GONE
+        } else if (embedLoaded && !toolbar.hasFocus() && !groupTouchActive) hideSoloToolbar()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -127,6 +130,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         val app = NovaApp.instance
         val server = app.api.server.toHttpUrlOrNull()
         val profile = app.prefs.activeKey
+        playbackProfile = profile
         val itemId = intent.getStringExtra(EXTRA_ITEM_ID).orEmpty()
         libraryId = itemId
         if (groupMode && SyncPlay.currentItemId != itemId.replace("-", "").lowercase(java.util.Locale.ROOT)) {
@@ -194,7 +198,13 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                         return@addWebMessageListener
                     }
                     if (video?.ownsPlayback == true) return@addWebMessageListener
-                    val progress = EmbedProgress.parse(envelope.optJSONObject("event")?.toString() ?: "")
+                    val vidoraId = activeSource?.takeIf { it.id == "vidora" }?.let { VidoraCaptionCore.identity(it.url.toString()) }
+                    if (vidoraId != null && event.optString("type") == "PLAYER_EVENT") {
+                        val verified = VidoraCaptionCore.event(vidoraId,event) ?: return@addWebMessageListener
+                        captions?.event(event)
+                        if (verified.kind == "error") return@addWebMessageListener
+                    }
+                    val progress = EmbedProgress.parse(event.toString())
                         ?: return@addWebMessageListener
                     val now = SystemClock.elapsedRealtime()
                     // Prefer the video clock over stale provider messages when both are present.
@@ -230,9 +240,9 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(18, 18, 18))
         }
-        openEpisode = Button(this).apply { text = if (groupMode) "Sources" else if (embedMode) "MegaPlay sources" else "Open episode" }
+        openEpisode = Button(this).apply { text = if (embedMode) "Sources" else "Open episode"; contentDescription = if (embedMode) "Playback sources" else "Open episode" }
         close = Button(this).apply {
-            text = if (groupMode) "Leave group" else if (embedMode) "Close player" else "Close Jellyfin Web"
+            text = if (groupMode) "Leave group" else if (embedMode) "Back" else "Close Jellyfin Web"; contentDescription = if (embedMode && !groupMode) "Back to title" else text
             setOnClickListener {
                 if (groupMode) SyncPlay.leave()
                 closePlayer()
@@ -260,7 +270,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
             }
             if (nativeFallback != null) {
                 addView(Button(this@WebPlaybackActivity).apply {
-                    text = "Jellyfin player"
+                    text = "Jellyfin"; contentDescription = "Open Jellyfin player"
                     setOnClickListener { openNativePlayer() }
                 })
             }
@@ -297,6 +307,10 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                         .setPositiveButton("OK", null).show()
                 }
             })
+            if (embedMode) captionButton = Button(this@WebPlaybackActivity).apply {
+                text = "CC"; contentDescription = "Silvrflix subtitles"; visibility = View.GONE
+                setOnClickListener { captions?.showSettings() }
+            }.also { addView(it) }
             addView(close)
         }
         if (!embedMode) layout.addView(toolbar)
@@ -306,7 +320,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         }
         layout.addView(surface, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(layout, FrameLayout.LayoutParams(-1, -1))
-        if (groupMode) {
+        if (embedMode) {
             // Overlay rather than a permanent row: the browser always gets the whole viewport.
             groupToolbarHost = HorizontalScrollView(this).apply {
                 isFillViewport = false
@@ -314,7 +328,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                 addView(toolbar)
             }
             root.addView(groupToolbarHost, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-        } else if (embedMode) root.addView(toolbar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        }
         setContentView(root)
         if (groupMode) {
             SyncPlay.attach(this)
@@ -369,23 +383,19 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                 }
                 fullscreenView = view
                 fullscreenCallback = callback
-                if (groupMode) {
+                if (embedMode) {
                     // Leave the WebView attached behind the fullscreen view so the
                     // origin-scoped playback bridge and SyncPlay session stay alive.
-                    hideGroupToolbar()
+                    if (groupMode) hideGroupToolbar() else hideSoloToolbar()
                     surface.hidePointer()
                     (view.parent as? android.view.ViewGroup)?.removeView(view)
                     root.addView(view, FrameLayout.LayoutParams(-1, -1))
+                    captions?.raise()
                     groupToolbarHost?.bringToFront()
                     view.requestFocus()
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     restoreImmersiveMode()
                     return
-                }
-                if (embedMode) {
-                    toolbar.removeCallbacks(hideToolbar)
-                    toolbar.visibility = View.GONE
-                    surface.hidePointer()
                 }
                 surface.removeView(embeddedBrowser)
                 surface.addView(view)
@@ -483,7 +493,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                 if (closing || profile != NovaApp.instance.prefs.activeKey) return@launch
                 if (!autoPlay || !openNativePlayer()) message(e.message ?: "Could not load MegaPlay sources.")
             } finally {
-                openEpisode.text = if (groupMode) "Sources" else "MegaPlay sources"
+                openEpisode.text = "Sources"
                 openEpisode.isEnabled = true
             }
         }
@@ -491,8 +501,10 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
 
     private fun loadEmbed(source: MegaPlayEmbedSource) {
         if (closing) return
+        if (fullscreenView != null && embedMode) exitGroupFullscreen()
+        captions?.close(); captions = null
+        captionButton?.visibility = View.GONE
         if (groupMode) {
-            if (fullscreenView != null) exitGroupFullscreen()
             showGroupToolbar()
             if (activeSource != null) {
                 SyncPlay.requestPause()
@@ -525,6 +537,15 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         resumeConfirmed = false
         lastProgressSentAt = 0L
         val generation = ++progressGeneration
+        val identity = source.takeIf { it.id == "vidora" }?.let { VidoraCaptionCore.identity(it.url.toString()) }
+        val profile = playbackProfile
+        if (identity != null && profile != null && libraryId.isNotBlank() && bridgeAvailable) {
+            captionButton?.visibility = View.VISIBLE
+            captions = VidoraCaptions(this,root,profile,libraryId,identity) { on ->
+                captionButton?.text = if (on) "CC • On" else "CC"
+            }
+            groupToolbarHost?.bringToFront()
+        }
         val url = TextUtils.htmlEncode(source.urlAt(requestedTicks).toString())
         val expectedOrigin = JSONObject.quote(
             source.url.newBuilder().encodedPath("/").query(null).fragment(null).build().toString().trimEnd('/'),
@@ -581,12 +602,14 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
             video = InAppVideo(root, document, origin, "megaplay-frame", { show ->
                 toolbar.removeCallbacks(hideToolbar)
                 if (!show) {
-                    toolbar.visibility = View.GONE
+                    hideSoloToolbar()
                     surface.hidePointer()
                 } else if (!closing && !isDestroyed) focusToolbar()
             }) { ms, paused, ended ->
-                if (generation == progressGeneration && ms in 1..172800000L)
+                if (generation == progressGeneration && ms in 1..172800000L) {
+                    captions?.measured(ms,paused,ended)
                     nativeProgress?.invoke(EmbedProgress(ms * 10000L, paused, paused || ended))
+                }
             }.also { it.install() }
         }
         browser?.loadDataWithBaseURL(EMBED_ORIGIN, page, "text/html", "UTF-8", null)
@@ -651,8 +674,10 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         // Use only measured, seek-confirmed samples. Startup zeros are valid for SyncPlay,
         // but never overwrite Continue Watching.
         if (!groupLoading && !event.optBoolean("seeking") && sample.positionMs > 0 && (sample.ready || sample.paused || sample.ended)) {
+            captions?.measured(sample.positionMs,sample.paused,sample.ended)
             nativeProgress?.invoke(EmbedProgress(sample.positionMs * 10_000L, sample.paused, wasLoading || sample.ended))
         }
+        if (!sample.ready && !sample.paused || event.optBoolean("seeking")) captions?.clearClock()
         if (sample.ended) {
             if (!groupEnded) {
                 groupEnded = true
@@ -721,6 +746,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         }
         video?.release()
         video = null
+        captions?.close(); captions = null
         closing = true
         val reporter = progressReporter
         reporter?.stop(latestTicks)
@@ -805,6 +831,22 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         groupToolbarHost?.visibility = View.GONE
     }
 
+    private fun showSoloToolbar() {
+        if (!embedMode || groupMode || closing) return
+        groupToolbarHost?.visibility = View.VISIBLE
+        groupToolbarHost?.bringToFront()
+        toolbar.visibility = View.VISIBLE
+        scheduleToolbarHide()
+    }
+
+    private fun hideSoloToolbar() {
+        if (!embedMode || groupMode) return
+        toolbar.removeCallbacks(hideToolbar)
+        if (toolbar.hasFocus()) (fullscreenView ?: browser)?.requestFocus()
+        toolbar.visibility = View.GONE
+        groupToolbarHost?.visibility = View.GONE
+    }
+
     private fun scheduleToolbarHide() {
         if (!embedMode || !embedLoaded) return
         if (groupMode) {
@@ -815,12 +857,12 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         }
         if (toolbar.visibility != View.VISIBLE) return
         toolbar.removeCallbacks(hideToolbar)
-        if (!toolbar.hasFocus()) toolbar.postDelayed(hideToolbar, CONTROLS_IDLE_MS)
+        if (!toolbar.hasFocus() && !groupTouchActive) toolbar.postDelayed(hideToolbar, CONTROLS_IDLE_MS)
     }
 
     private fun focusToolbar(): Boolean {
-        if (fullscreenView != null && !groupMode) return false
-        if (groupMode) showGroupToolbar() else toolbar.visibility = View.VISIBLE
+        if (fullscreenView != null && !embedMode) return false
+        if (groupMode) showGroupToolbar() else if (embedMode) showSoloToolbar() else toolbar.visibility = View.VISIBLE
         toolbar.removeCallbacks(hideToolbar)
         val focused = openEpisode.requestFocus() || close.requestFocus()
         if (focused && embedMode) surface.hidePointer()
@@ -829,7 +871,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (!groupMode || !::toolbar.isInitialized || closing) return super.dispatchTouchEvent(event)
+        if (!embedMode || !::toolbar.isInitialized || closing) return super.dispatchTouchEvent(event)
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) {
             groupTouchActive = true
@@ -840,16 +882,22 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         val handled = super.dispatchTouchEvent(event)
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             groupTouchActive = false
-            if (action == MotionEvent.ACTION_UP && !closing) showGroupToolbar()
+            if (action == MotionEvent.ACTION_UP && !closing) {
+                if (groupMode) showGroupToolbar() else showSoloToolbar()
+            }
             scheduleToolbarHide()
         }
         return handled
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (captions != null && event.keyCode == KeyEvent.KEYCODE_CAPTIONS) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) captions?.showSettings()
+            return true
+        }
         if (video?.key(event) == true) return true
         if (video?.ownsPlayback == true || !::surface.isInitialized) return super.dispatchKeyEvent(event)
-        val toolbarFocused = (groupMode || fullscreenView == null) && toolbar.hasFocus()
+        val toolbarFocused = toolbar.hasFocus()
         if (groupMode && event.action == KeyEvent.ACTION_DOWN && groupToolbarVisible()) scheduleToolbarHide()
         if (groupMode && event.keyCode == KeyEvent.KEYCODE_MENU) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -867,11 +915,11 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
             }
             return true
         }
-        if (embedMode && !groupMode && fullscreenView == null && event.keyCode == KeyEvent.KEYCODE_MENU) {
+        if (embedMode && !groupMode && event.keyCode == KeyEvent.KEYCODE_MENU) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 if (toolbarFocused && embedLoaded) {
                     focusWebPage()
-                    toolbar.visibility = View.GONE
+                    hideSoloToolbar()
                 } else {
                     focusToolbar()
                 }
@@ -882,7 +930,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
             if (event.action == KeyEvent.ACTION_DOWN) focusWebPage()
             return true
         }
-        if (!toolbarFocused && !(groupMode && fullscreenView != null) && surface.handleRemote(event, ::focusToolbar)) {
+        if (!toolbarFocused && fullscreenView == null && surface.handleRemote(event, ::focusToolbar)) {
             if (event.action == KeyEvent.ACTION_DOWN) scheduleToolbarHide()
             return true
         }
@@ -898,13 +946,13 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         callback?.onCustomViewHidden()
         restoreImmersiveMode()
         if (!closing) {
-            showGroupToolbar()
+            if (groupMode) showGroupToolbar() else showSoloToolbar()
             focusWebPage()
         }
     }
 
     private fun exitFullscreen(layout: LinearLayout) {
-        if (groupMode) { exitGroupFullscreen(); return }
+        if (embedMode) { exitGroupFullscreen(); return }
         val view = fullscreenView ?: return
         fullscreenView = null
         surface.removeView(view)
@@ -930,6 +978,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         groupTouchActive = false
         if (groupMode && !closing && SyncPlay.inGroup) { SyncPlay.requestPause(); syncPause() }
         video?.pause()
+        captions?.clearClock()
         if (embedMode && ::toolbar.isInitialized) {
             toolbar.removeCallbacks(hideToolbar)
             surface.hidePointer()
@@ -947,6 +996,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
     }
 
     override fun onDestroy() {
+        captions?.close(); captions = null
         if (groupMode) {
             SyncPlay.detach(this)
             groupScriptRemoved?.invoke()

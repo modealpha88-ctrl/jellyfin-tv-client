@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.31
+
+- Bring the Silvrflix web shared English subtitle cache to eligible Vidora episodes in the Android and TV embed player. Cached tracks are read across accounts; new searches follow server permissions and quota.
+- CC Tracks, Timing and Appearance with per-profile preferences, alternate cached tracks, delay, text/background opacity and colors, font/weight/size, edge and position. Captions use the validated player clock and stay above embedded fullscreen.
+- Compact scrollable overlay toolbar on both phone and TV, auto-hide after inactivity; keep existing native playback and SyncPlay.
+- Physical phone and TV verification pending.
+
 ## 1.0.26
 
 - SyncPlay embedded controls now overlay the video, auto-hide after 3.5 seconds of inactivity and return on touch or the TV Menu key.
