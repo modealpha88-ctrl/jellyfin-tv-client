@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.36
+
+- Allow verified Videasy frames to open without the sandbox that blocks their player. Keep custom sources sandboxed.
+
 ## 1.0.35
 
 - Try Videasy after BingeAPI for movies and TV. Keep Yildun first on BingeAPI.

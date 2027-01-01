@@ -1,6 +1,6 @@
 # Plugin compatibility
 
-Version 1.0.35 adds a sandboxed Videasy fallback and uses the MegaPlay Web 0.11.19.0 anime mapping endpoint. An unavailable mapping falls through to existing sources. Audio track availability depends on the embed.
+Version 1.0.36 allows only validated Videasy URLs to use the new sandbox exception. Version 1.0.35 adds a sandboxed Videasy fallback and uses the MegaPlay Web 0.11.19.0 anime mapping endpoint. An unavailable mapping falls through to existing sources. Audio track availability depends on the embed.
 
 Version 1.0.34 uses Jellyfin user data bookmarks for embedded videos without runtime metadata. Tested against the Silvrflix server with an episode paused at 9 minutes 33 seconds.
 

@@ -18,11 +18,15 @@ class CatalogEmbedsTest {
         val sources = CatalogEmbeds.sources("tv", "1399", 2, 3)
         assertEquals(6, sources.size)
         assertEquals("videasy", sources[1].id)
+        val easy = sources[1]
+        assertTrue(easy.copy(url = easy.url.newBuilder().host("player.videasy.ws.example.org").build()).needsSandbox)
+        assertTrue(easy.copy(url = easy.url.newBuilder().encodedPath("/unknown").build()).needsSandbox)
+        assertTrue(easy.copy(id = "provider-custom").needsSandbox)
         assertEquals("90", sources[1].urlAt(900000000).queryParameter("startAt"))
         assertEquals(listOf("87"), sources.first().url.queryParameterValues("servers"))
         assertEquals("bingeapi", sources.first().id)
         assertEquals("0", sources.first().url.queryParameter("autonext"))
-        assertEquals(listOf("bingeapi", "vidora"), sources.filterNot { it.needsSandbox }.map { it.id })
+        assertEquals(listOf("bingeapi", "videasy", "vidora"), sources.filterNot { it.needsSandbox }.map { it.id })
         assertEquals("/embed/tv/tt0903747/1/2", CatalogEmbeds.sources("tv", "tt0903747", 1, 2).first().url.encodedPath)
         assertTrue(sources.all { it.url.encodedPath.endsWith("/tv/1399/2/3") })
     }

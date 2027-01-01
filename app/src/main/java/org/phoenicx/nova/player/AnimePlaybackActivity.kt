@@ -953,7 +953,6 @@ class AnimePlaybackActivity : ImmersiveActivity() {
                   </script>
                 </head><body>
                   <iframe id="anime-player" title="Anime player" src="$url"
-                    ${if (launch.expectedOrigin == "https://player.videasy.ws") "sandbox='allow-scripts allow-same-origin allow-presentation'" else ""}
                     allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen referrerpolicy="no-referrer"></iframe>
                 </body></html>
             """.trimIndent()

@@ -29,6 +29,8 @@ private fun HttpUrl.verifiedEmbed(id: String): Boolean {
     if (!isHttps || port != 443 || username.isNotEmpty() || password.isNotEmpty() || fragment != null) return false
     val media = "(tt[0-9]{1,12}|[1-9][0-9]{0,11})"
     return when (id) {
+        "videasy" -> host == "player.videasy.ws" &&
+            Regex("/embed/(movie/$media|tv/$media/[1-9][0-9]*/[1-9][0-9]*)").matches(encodedPath)
         "bingeapi" -> host == "bingeapi.st" &&
             Regex("/embed/(movie/$media|tv/$media/[1-9][0-9]*/[1-9][0-9]*)").matches(encodedPath)
         "vidora" -> host == "vidora.ac" &&
@@ -103,8 +105,7 @@ internal class MegaPlayPlaybackResolver(
                 url.host == "appassets.androidplatform.net"
             ) return@mapNotNull null
             if (id == "videasy") {
-                if (url.host != "player.videasy.ws" || url.port != 443 || url.fragment != null ||
-                    !Regex("/embed/(movie/(tt)?[0-9]+|tv/(tt)?[0-9]+/[1-9][0-9]*/[1-9][0-9]*)").matches(url.encodedPath))
+                if (!url.verifiedEmbed(id))
                     return@mapNotNull null
                 return@mapNotNull MegaPlayEmbedSource(id, "Videasy", url, "startAt",
                     managed = settings.optBoolean("Managed") && url.encodedPath.startsWith("/embed/movie/"),
