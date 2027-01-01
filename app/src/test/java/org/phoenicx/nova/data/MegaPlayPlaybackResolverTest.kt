@@ -34,7 +34,7 @@ class MegaPlayPlaybackResolverTest {
         }
         val choices = resolver.embeddedSources(displayed)
         assertEquals(listOf("bingeapi","vidora"), choices.map { it.id })
-        assertEquals("https://bingeapi.st/embed/movie/tt0137523?download=0&resume=0",
+        assertEquals("https://bingeapi.st/embed/movie/tt0137523?download=0&resume=0&servers=87",
             choices.first().urlAt(320000000).toString())
         assertTrue(!choices.first().failover)
     }
