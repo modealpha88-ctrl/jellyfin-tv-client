@@ -86,6 +86,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
     private var latestTicks = 0L
     private var libraryId = ""
     private var lastVideoSample = -1L
+    private var movieDuration: Double? = null
     private var progressReporter: EmbedProgressReporter? = null
     private var resumeGate = EmbedResumeGate(0)
     private var progressGeneration = 0
@@ -220,6 +221,9 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                     // Prefer the video clock over stale provider messages when both are present.
                     if (event.optBoolean("novaSample")) lastVideoSample = now
                     else if (lastVideoSample >= 0 && now - lastVideoSample < 2500L) return@addWebMessageListener
+                    if (activeSource?.id == "bingeapi" && activeSource?.managed == true) {
+                        movieDuration = event.optDouble("duration").takeIf { it in 60.0..86400.0 } ?: movieDuration
+                    }
                     if (activeSource?.id == "bingeapi")
                         captions?.measured(progress.ticks / 10000L, progress.paused, event.optString("event") == "ended")
                     nativeProgress?.invoke(progress)
@@ -239,7 +243,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                     val now = SystemClock.elapsedRealtime()
                     if (lastProgressSentAt == 0L || now - lastProgressSentAt >= 10_000L ||
                         progress.paused != lastReportedPaused || (progress.immediate && now - lastProgressSentAt >= 1_000L)) {
-                        reporter.progress(latestTicks, progress.paused)
+                        reporter.progress(latestTicks, progress.paused, movieDuration)
                         lastReportedPaused = progress.paused
                         lastProgressSentAt = now
                     }

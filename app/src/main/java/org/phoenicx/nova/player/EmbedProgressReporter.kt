@@ -19,9 +19,17 @@ internal class EmbedProgressReporter(private val itemId: String, private val pro
     )
     var failed = false
         private set
+    private var runtime: Double? = null
     private val job = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
         var started = false
+        var runtimeSent = false
         for (update in updates) {
+            if (app.prefs.activeKey != profile) break
+            // The plugin fills a missing duration only for a managed movie.
+            if (!runtimeSent) runtime?.let { seconds ->
+                runtimeSent = true
+                runCatching { app.api.registerMovieRuntime(itemId, seconds) }
+            }
             if (app.prefs.activeKey != profile) break
             if (!started) {
                 started = app.api.reportStart(itemId, source, update.ticks).isSuccess
@@ -43,7 +51,8 @@ internal class EmbedProgressReporter(private val itemId: String, private val pro
         }
     }
     private var closed = false
-    fun progress(ticks: Long, paused: Boolean) {
+    fun progress(ticks: Long, paused: Boolean, duration: Double? = null) {
+        if (duration != null) runtime = duration
         if (!closed && ticks > 0) updates.trySend(Update(ticks, paused))
     }
     fun stop(ticks: Long) {

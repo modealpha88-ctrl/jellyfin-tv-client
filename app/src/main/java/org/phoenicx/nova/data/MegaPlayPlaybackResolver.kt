@@ -21,6 +21,7 @@ internal data class MegaPlayEmbedSource(
     val name: String,
     val url: HttpUrl,
     val resumeParameter: String? = null,
+    val managed: Boolean = false,
     val failover: Boolean = true,
     val midPlayback: Boolean = true,
     val startupSeconds: Int = 20,
@@ -83,6 +84,7 @@ internal class MegaPlayPlaybackResolver(
                     !Regex("/embed/movie/(tt[0-9]{1,12}|[1-9][0-9]{0,11})").matches(url.encodedPath)) return@mapNotNull null
                 return@mapNotNull MegaPlayEmbedSource(id, "BingeAPI", url.newBuilder()
                     .setQueryParameter("download", "0").setQueryParameter("resume", "0").build(),
+                    managed = settings.optBoolean("Managed"),
                     failover = settings.optBoolean("Failover", true) && settings.optInt("Attempts", 4) > 0,
                     midPlayback = settings.optBoolean("MidPlayback", true),
                     startupSeconds = settings.optInt("StartupSeconds", 20).coerceIn(5,120),

@@ -77,9 +77,11 @@ class JellyfinApi(private val prefs: Prefs, tvDiagnostics: Boolean = false) {
         tokenOverride: String? = prefs.token,
         timeoutSeconds: Long? = null,
         fresh: Boolean = false,
+        numericBody: Double? = null,
     ): String = withContext(Dispatchers.IO) {
         val url = (baseOverride ?: server) + path
         val rb = when {
+            numericBody != null -> numericBody.toString().toRequestBody(json)
             body != null -> body.toString().toRequestBody(json)
             method == "POST" || method == "DELETE" -> "".toRequestBody(json)
             else -> null
@@ -625,6 +627,11 @@ class JellyfinApi(private val prefs: Prefs, tvDiagnostics: Boolean = false) {
             externalSubs = emptyList(),
             isMegaPlayExternal = true,
         )
+    }
+
+    internal suspend fun registerMovieRuntime(itemId: String, seconds: Double) {
+        require(Regex("[0-9a-fA-F-]{32,36}").matches(itemId) && seconds in 60.0..86400.0)
+        call("POST", "/MegaPlayWeb/VidSpark/Runtime/$itemId", numericBody = seconds, timeoutSeconds = 7)
     }
 
     internal suspend fun megaPlayEmbedSources(itemId: String): List<MegaPlayEmbedSource> =
