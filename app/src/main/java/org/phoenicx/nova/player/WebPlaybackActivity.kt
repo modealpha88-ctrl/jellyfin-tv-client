@@ -71,6 +71,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
     private var groupLastSeekAt = 0L
     private var groupWantPlay = false
     private var groupEnded = false
+    private var removePictureDefault: (() -> Unit)? = null
     private var groupScriptRemoved: (() -> Unit)? = null
     private var groupOrigin: String? = null
     private var groupButton: Button? = null
@@ -572,9 +573,21 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
             groupScriptRemoved = null
             groupOrigin = null
         }
+        removePictureDefault?.invoke()
+        removePictureDefault = null
         video?.release()
         video = null
         activeSource = source
+        if (source.id == "bingeapi" && !source.needsSandbox &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            browser?.let { document ->
+                runCatching {
+                    val script = assets.open("binge_zoom.js").bufferedReader().use { it.readText() }
+                    val registration = WebViewCompat.addDocumentStartJavaScript(document, script, setOf("https://bingeapi.st"))
+                    removePictureDefault = { registration.remove() }
+                }
+            }
+        }
         embedStarted = SystemClock.elapsedRealtime()
         if (NovaApp.instance.tvDiagnostics) android.util.Log.d("TVPerf", "embedLoadSinceOpenMs=${embedStarted - openedAt}")
         val requestedTicks = if (groupMode) groupStartMs * 10_000L else latestTicks
@@ -841,6 +854,8 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
             groupScriptRemoved?.invoke()
             groupScriptRemoved = null
         }
+        removePictureDefault?.invoke()
+        removePictureDefault = null
         video?.release()
         video = null
         captions?.close(); captions = null
@@ -1099,6 +1114,8 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
             groupScriptRemoved?.invoke()
             groupScriptRemoved = null
         }
+        removePictureDefault?.invoke()
+        removePictureDefault = null
         video?.release()
         video = null
         progressReporter?.stop(latestTicks)

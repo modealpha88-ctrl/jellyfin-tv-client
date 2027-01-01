@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.38
+
+- Start BingeAPI movies and episodes in Zoom on supported WebViews. Keep Fit and Stretch available in Picture settings.
+
 ## 1.0.37
 
 - Prefer Markab on BingeAPI for movies and TV. Keep other servers available for fallback and manual selection.
