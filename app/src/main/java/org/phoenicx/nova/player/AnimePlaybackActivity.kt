@@ -40,7 +40,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.phoenicx.nova.NovaApp
 import org.phoenicx.nova.data.AnimeRoute
-import org.phoenicx.nova.data.forRoute
+
 import org.phoenicx.nova.data.AnimePlaybackException
 import org.phoenicx.nova.data.AnimePlaybackLaunch
 import org.phoenicx.nova.data.AnimePlaybackPreferences
@@ -373,8 +373,8 @@ class AnimePlaybackActivity : ImmersiveActivity() {
 
     private fun chooseServer() {
         if (closing || !serverButton.isEnabled || serverButton.visibility != View.VISIBLE) return
-        val choices = order + listOf(AnimeRoute.SORA, AnimeRoute.ZOZO)
-        val labels = listOf("Automatic · AniFlow first") + choices.map { it.label } + "Playback details"
+        val choices = (order + AnimeRoute.automatic(language) + listOf(AnimeRoute.SORA, AnimeRoute.ZOZO)).distinct()
+        val labels = listOf("Automatic · Adaptive") + choices.map { it.label } + "Playback details"
         android.app.AlertDialog.Builder(this)
             .setTitle("Server · ${route.label}")
             .setItems(labels.toTypedArray()) { _, index ->
@@ -456,9 +456,9 @@ class AnimePlaybackActivity : ImmersiveActivity() {
                     previous.cancel()
                 }
                 if (reporter === previous) reporter = null
-                val launch = playbackApi.launch(series, episode, language, device,
+                val launch = playbackApi.resolve(playbackApi.launch(series, episode, language, device,
                     AnimePlaybackPreferences(source = route.preference, skipIntro = enabled("Skip intro"),
-                        skipOutro = enabled("Skip outro"))).forRoute(route, resumeSeconds, enabled("Skip intro"), enabled("Skip outro"))
+                        skipOutro = enabled("Skip outro"))), route, resumeSeconds, enabled("Skip intro"), enabled("Skip outro"))
                 if (closing || !playbackApi.isCurrentSession()) return@launch
                 if (launch.expiresAt <= System.currentTimeMillis()) {
                     showError("The launch expired. Try again.")
@@ -466,6 +466,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
                     showError("The WebView player could not open. Try again after updating Android System WebView.")
                 }
             } catch (error: AnimePlaybackException) {
+                if (error.status !in setOf(401,403,429) && error.errorCode != "HandoffDisabled" && tryNext("Provider unavailable")) return@launch
                 val canRetry = error.errorCode != "HandoffDisabled" && (error.errorCode == "NetworkUnavailable" ||
                     error.status in setOf(410, 429, 502, 503, 504))
                 val cooldown = if (error.status == 429) error.retryAfterSeconds ?: 120L else 0L
@@ -649,7 +650,7 @@ class AnimePlaybackActivity : ImmersiveActivity() {
             while (activeGeneration == generation && !closing &&
                 !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) delay(1000L)
             if (activeGeneration == generation && !closing) {
-                if (video?.ownsPlayback == true || reporter?.hasPlayback == true) return@launch
+                if (measured || reporter?.hasPlayback == true) return@launch
                 if (tryNext("startup timeout")) return@launch
                 showStatus("The player has not confirmed playback yet. Use the iframe’s Play control or retry.")
                 retry.visibility = View.VISIBLE

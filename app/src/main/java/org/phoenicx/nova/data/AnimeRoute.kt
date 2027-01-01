@@ -36,12 +36,7 @@ internal fun AnimePlaybackLaunch.forRoute(route: AnimeRoute, resume: BigDecimal?
         }
         else -> {
             require(route != AnimeRoute.ZURI || language == "sub")
-            origin = "https://api.aniflow.cc"
-            val audio = if (language == "dub") "english" else "japanese"
-            val start = resume?.takeIf { it >= BigDecimal.ONE && it <= MAX_ANIME_POSITION_SECONDS }
-                ?.let { "&startAt=${it.toLong()}" }.orEmpty()
-            target = "$origin/embed/anime/$key/audio=%22$audio%22?server=${route.name.lowercase()}$start" +
-                "&autoskipIntro=${if (skipIntro) 1 else 0}&autoskipOutro=${if (skipOutro) 1 else 0}"
+            throw IllegalArgumentException("Authenticated AniFlow launch required")
         }
     }
     return AnimePlaybackLaunch(series, episode, language, target, origin, expiresAt, autoNext)

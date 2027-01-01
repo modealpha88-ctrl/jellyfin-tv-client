@@ -35,17 +35,26 @@ internal class ServerHistory(
 
     fun order(): List<AnimeRoute> {
         val now = System.currentTimeMillis()
-        return ServerRanking.order(track) {
+        val ranked = ServerRanking.order(track) {
             read(key(series, it), now) * 0.65f + read(key(0, it), now) * 0.35f
+        }
+        return ranked.filter { it == AnimeRoute.ANIXO || prefs.getLong(key(series,it)+".retry",0) <= now }.sortedBy {
+            if (it == AnimeRoute.MEGAPLAY || it == AnimeRoute.ANIXO || prefs.getBoolean(key(0,it)+".localPlayed",false)) 0 else 1
         }
     }
 
     fun record(route: AnimeRoute, success: Boolean, millis: Long) {
-        if (route !in AnimeRoute.automatic(track).dropLast(2)) return
+        if (route !in AnimeRoute.automatic(track)) return
         val now = System.currentTimeMillis()
         val edit = prefs.edit()
         for (id in listOf(0, series)) {
             val k = key(id, route)
+            val failures = if (success) 0 else prefs.getInt("$k.fails",0)+1
+            edit.putInt("$k.fails",failures).putLong("$k.retry",if(failures>=2) now+180000 else 0L)
+            if (success) edit.putBoolean("$k.localPlayed",true)
+            val metric = if(success) "$k.wins" else "$k.losses"
+            edit.putInt(metric,prefs.getInt(metric,0)+1)
+            if (success) edit.putLong("$k.startMs",millis)
             edit.putFloat(k, ServerRanking.update(read(k, now), success, millis)).putLong("$k.at", now)
         }
         edit.apply()

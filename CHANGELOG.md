@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.33
+
+- Prefer BingeAPI with Yildun for movies and episodes. Keep manual selection and fallback.
+- Sync verified playback events with Jellyfin and resume from the last saved position.
+- Use the server-hosted AniFlow player for compatible anime sources.
+
 ## 1.0.32
 
 - Replace the centered CC dialog with compact dark, corner-anchored player controls, scrollable tabs and inline options.

@@ -81,6 +81,25 @@ internal class MegaPlayAnimePlaybackApi(private val api: JellyfinApi) {
         server.isNotBlank() && userId.isNotBlank() && token.isNotBlank() &&
             api.isLoggedIn && server == api.server && userId == api.userId && token == api.token
 
+    suspend fun resolve(base: AnimePlaybackLaunch, route: AnimeRoute, resume: BigDecimal?, intro: Boolean, outro: Boolean): AnimePlaybackLaunch {
+        if (route in listOf(AnimeRoute.MEGAPLAY, AnimeRoute.ANIXO, AnimeRoute.SORA, AnimeRoute.ZOZO))
+            return base.forRoute(route, resume, intro, outro)
+        val parts = base.embedUrl.toHttpUrlOrNull()?.pathSegments ?: throw invalidResponse()
+        val root = server.toHttpUrlOrNull() ?: throw invalidResponse()
+        if (!root.isHttps) throw AnimePlaybackException(503, "HttpsRequired")
+        val body = JSONObject().put("Kind", parts[1]).put("Id", parts[2].toInt())
+            .put("Episode", base.episode.intValueExact()).put("Language", base.language)
+            .put("Server", route.name.lowercase())
+        val data = request("POST", "/AnimePlayback/AniFlow", body, 200).asObject()
+        val ticket = data.optString("Ticket", data.optString("ticket"))
+        if (!ticket.matches(Regex("[A-F0-9]{48}"))) throw invalidResponse()
+        val url = server + "/MegaPlayWeb/AnimePlayback/AniFlow/player/" + ticket +
+            "?startAt=" + (resume?.toLong() ?: 0) + "&autoskipIntro=" + (if (intro) 1 else 0) +
+            "&autoskipOutro=" + (if (outro) 1 else 0)
+        val origin = root.newBuilder().encodedPath("/").build().toString().trimEnd('/')
+        return AnimePlaybackLaunch(base.series, base.episode, base.language, url, origin, base.expiresAt, base.autoNext)
+    }
+
     suspend fun launch(
         series: Int,
         episode: BigDecimal,
@@ -201,13 +220,13 @@ internal fun validateAnimePlaybackLaunch(
     val embedUrl = response.opt("EmbedUrl") as? String ?: throw invalidResponse()
     val provider = response.optString("Provider")
     val origin = response.optString("ExpectedOrigin")
-    if (allowAlternateProviders && provider in setOf("aniflow", "megaplay")) {
+    if (allowAlternateProviders && provider == "megaplay") {
         // Only accept a documented external ID route. Never load an arbitrary URL or query.
-        val expected = if (provider == "aniflow") "https://api.aniflow.cc" else "https://megaplay.buzz"
+        val expected = "https://megaplay.buzz"
         if (origin != expected || embedUrl.length > 512 || !embedUrl.startsWith("$expected/")) throw invalidResponse()
         val parsed = embedUrl.toHttpUrlOrNull() ?: throw invalidResponse()
         val segments = parsed.pathSegments
-        val flow = provider == "aniflow"
+        val flow = false
         val prefix = if (flow) listOf("embed", "anime") else listOf("stream")
         val ids = segments.drop(prefix.size)
         val audio = if (language == "dub") "english" else "japanese"

@@ -1,5 +1,7 @@
 # Plugin compatibility
 
+Version 1.0.33 targets MegaPlay Web 0.11.14.0 for BingeAPI, Yildun priority and the local AniFlow handoff. The Android and Android TV release shares the original package ID.
+
 Version 1.0.13 uses the existing Anime Hub handoff and launch APIs for Automatic, Sora and Zozo. No plugin update is required for servers already supporting these preferences. Tests cover server URL validation and playback progress during recovery. Live Skyworth playback remains unverified.
 
 Version 1.0.12 retains the v1.0.11 provider contracts. Local tests cover provider routing and progress guards. Live plugin and Skyworth playback were not tested for this release.
