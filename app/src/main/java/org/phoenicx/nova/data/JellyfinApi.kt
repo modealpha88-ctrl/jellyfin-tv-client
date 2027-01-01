@@ -629,6 +629,17 @@ class JellyfinApi(private val prefs: Prefs, tvDiagnostics: Boolean = false) {
         )
     }
 
+    // A session update can mark a zero-runtime item watched, even on its first frame.
+    internal suspend fun saveEmbedBookmark(itemId: String, ticks: Long) {
+        require(ticks > 0 && Regex("[a-fA-F0-9-]{32,36}").matches(itemId))
+        val timestamp = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+            .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date())
+        val body = JSONObject().put("PlaybackPositionTicks", ticks)
+            .put("Played", false).put("LastPlayedDate", timestamp)
+        val saved = JSONObject(call("POST", "/UserItems/$itemId/UserData?userId=$userId", body))
+        check(saved.optLong("PlaybackPositionTicks") == ticks && !saved.optBoolean("Played"))
+    }
+
     internal suspend fun registerMovieRuntime(itemId: String, seconds: Double) {
         require(Regex("[0-9a-fA-F-]{32,36}").matches(itemId) && seconds in 60.0..86400.0)
         call("POST", "/MegaPlayWeb/VidSpark/Runtime/$itemId", numericBody = seconds, timeoutSeconds = 7)

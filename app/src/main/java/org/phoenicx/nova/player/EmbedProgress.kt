@@ -4,7 +4,7 @@ import org.json.JSONObject
 import java.util.Locale
 
 /** Only actual player telemetry can advance Jellyfin's watch position. */
-internal data class EmbedProgress(val ticks: Long, val paused: Boolean, val immediate: Boolean) {
+internal data class EmbedProgress(val ticks: Long, val paused: Boolean, val immediate: Boolean, val ended: Boolean = false) {
     companion object {
         fun parse(raw: String): EmbedProgress? {
             if (raw.length > 16384) return null
@@ -24,6 +24,7 @@ internal data class EmbedProgress(val ticks: Long, val paused: Boolean, val imme
                 (seconds * 10_000_000).toLong(),
                 type == "pause" || type == "ended" || data.optBoolean("paused", body.optBoolean("paused", root.optBoolean("paused"))),
                 type in setOf("play", "playing", "pause", "seeked", "ended"),
+                ended = type == "ended",
             )
         }
     }
@@ -40,3 +41,5 @@ internal class EmbedResumeGate(private val requestedTicks: Long) {
         return true
     }
 }
+
+internal fun needsEmbedBookmark(runtimeTicks: Long?): Boolean = (runtimeTicks ?: 0L) <= 0L

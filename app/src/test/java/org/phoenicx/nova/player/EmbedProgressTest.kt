@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EmbedProgressTest {
+    @Test fun unknownRuntimeUsesBookmarkAndPauseIsNotCompletion() {
+        assertTrue(needsEmbedBookmark(null))
+        assertTrue(needsEmbedBookmark(0))
+        assertFalse(needsEmbedBookmark(37_650_000_000L))
+        val paused = EmbedProgress.parse("""{"event":"pause","currentTime":573,"duration":3765}""")!!
+        assertEquals(5_730_000_000L, paused.ticks)
+        assertFalse(paused.ended)
+        assertTrue(EmbedProgress.parse("""{"event":"ended","currentTime":3765,"duration":3765}""")!!.ended)
+    }
+
     @Test fun parsesActualTimestampAndConvertsSecondsToTicks() {
         val event = EmbedProgress.parse("""{"source":"vidspark-player","type":"timeupdate","currentTime":3262.5,"duration":7479}""")
         assertEquals(32625000000L, event?.ticks)

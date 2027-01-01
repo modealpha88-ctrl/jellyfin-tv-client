@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.34
+
+- Keep embedded videos with missing Jellyfin runtimes in Continue Watching after pause or exit.
+- Clear the saved position on a confirmed playback end. Preserve the existing reporting path for known runtimes.
+
 ## 1.0.33
 
 - Prefer BingeAPI with Yildun for movies and episodes. Keep manual selection and fallback.

@@ -1,5 +1,7 @@
 # Plugin compatibility
 
+Version 1.0.34 uses Jellyfin user data bookmarks for embedded videos without runtime metadata. Tested against the Silvrflix server with an episode paused at 9 minutes 33 seconds.
+
 Version 1.0.33 targets MegaPlay Web 0.11.14.0 for BingeAPI, Yildun priority and the local AniFlow handoff. The Android and Android TV release shares the original package ID.
 
 Version 1.0.13 uses the existing Anime Hub handoff and launch APIs for Automatic, Sora and Zozo. No plugin update is required for servers already supporting these preferences. Tests cover server URL validation and playback progress during recovery. Live Skyworth playback remains unverified.

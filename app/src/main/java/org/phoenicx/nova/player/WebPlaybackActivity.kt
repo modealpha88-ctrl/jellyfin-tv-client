@@ -241,9 +241,9 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                         progressReporter = it
                     }
                     val now = SystemClock.elapsedRealtime()
-                    if (lastProgressSentAt == 0L || now - lastProgressSentAt >= 10_000L ||
+                    if (progress.ended || lastProgressSentAt == 0L || now - lastProgressSentAt >= 10_000L ||
                         progress.paused != lastReportedPaused || (progress.immediate && now - lastProgressSentAt >= 1_000L)) {
-                        reporter.progress(latestTicks, progress.paused, movieDuration)
+                        reporter.progress(latestTicks, progress.paused, movieDuration, progress.ended)
                         lastReportedPaused = progress.paused
                         lastProgressSentAt = now
                     }
@@ -686,7 +686,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
             }) { ms, paused, ended ->
                 if (generation == progressGeneration && ms in 1..172800000L) {
                     captions?.measured(ms,paused,ended)
-                    nativeProgress?.invoke(EmbedProgress(ms * 10000L, paused, paused || ended))
+                    nativeProgress?.invoke(EmbedProgress(ms * 10000L, paused, paused || ended, ended))
                 }
             }.also { it.install() }
         }
@@ -753,7 +753,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         // but never overwrite Continue Watching.
         if (!groupLoading && !event.optBoolean("seeking") && sample.positionMs > 0 && (sample.ready || sample.paused || sample.ended)) {
             captions?.measured(sample.positionMs,sample.paused,sample.ended)
-            nativeProgress?.invoke(EmbedProgress(sample.positionMs * 10_000L, sample.paused, wasLoading || sample.ended))
+            nativeProgress?.invoke(EmbedProgress(sample.positionMs * 10_000L, sample.paused, wasLoading || sample.ended, sample.ended))
         }
         if (!sample.ready && !sample.paused || event.optBoolean("seeking")) captions?.clearClock()
         if (sample.ended) {
