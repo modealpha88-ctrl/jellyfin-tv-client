@@ -7,7 +7,7 @@ import org.junit.Test
 class CatalogEmbedsTest {
     @Test fun movieRequiresNoLibraryUuid() {
         assertEquals(listOf(
-            "https://bingeapi.st/embed/movie/550?download=0&resume=0&servers=87",
+            "https://bingeapi.st/embed/movie/550?download=0&resume=0&servers=85",
             "https://player.videasy.ws/embed/movie/550?autoplay=1&autonext=0",
             "https://www.viduki.net/1/movie/550", "https://vidora.ac/movie/550",
             "https://vidspark.to/movie/550", "https://vidsrc.to/embed/movie/550"
@@ -23,7 +23,7 @@ class CatalogEmbedsTest {
         assertTrue(easy.copy(url = easy.url.newBuilder().encodedPath("/unknown").build()).needsSandbox)
         assertTrue(easy.copy(id = "provider-custom").needsSandbox)
         assertEquals("90", sources[1].urlAt(900000000).queryParameter("startAt"))
-        assertEquals(listOf("87"), sources.first().url.queryParameterValues("servers"))
+        assertEquals(listOf("85"), sources.first().url.queryParameterValues("servers"))
         assertEquals("bingeapi", sources.first().id)
         assertEquals("0", sources.first().url.queryParameter("autonext"))
         assertEquals(listOf("bingeapi", "videasy", "vidora"), sources.filterNot { it.needsSandbox }.map { it.id })

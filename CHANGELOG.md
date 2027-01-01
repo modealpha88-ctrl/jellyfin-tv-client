@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.37
+
+- Prefer Markab on BingeAPI for movies and TV. Keep other servers available for fallback and manual selection.
+
 ## 1.0.36
 
 - Allow verified Videasy frames to open without the sandbox that blocks their player. Keep custom sources sandboxed.
