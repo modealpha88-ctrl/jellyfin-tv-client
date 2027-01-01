@@ -197,11 +197,11 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                         acceptGroupSample(event)
                         return@addWebMessageListener
                     }
-                    if (event.optBoolean("bingeFailure") && activeSource?.id == "bingeapi") {
+                    if (event.optBoolean("bingeFailure") && activeSource?.id in listOf("bingeapi","videasy")) {
                         val failed = activeSource ?: return@addWebMessageListener
-                        val next = availableSources.firstOrNull { it.id != failed.id }
+                        val next = availableSources.firstOrNull { it.id != failed.id && (failed.id != "videasy" || it.id != "bingeapi") }
                         if (next != null && failed.failover && (!resumeConfirmed || failed.midPlayback)) loadEmbed(next)
-                        else message("BingeAPI could not play this title. Choose another source.")
+                        else message("${failed.name} could not play this title. Choose another source.")
                         return@addWebMessageListener
                     }
                     if (event.has("novaVideo")) {
@@ -221,10 +221,10 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                     // Prefer the video clock over stale provider messages when both are present.
                     if (event.optBoolean("novaSample")) lastVideoSample = now
                     else if (lastVideoSample >= 0 && now - lastVideoSample < 2500L) return@addWebMessageListener
-                    if (activeSource?.id == "bingeapi" && activeSource?.managed == true) {
+                    if (activeSource?.id in listOf("bingeapi","videasy") && activeSource?.managed == true) {
                         movieDuration = event.optDouble("duration").takeIf { it in 60.0..86400.0 } ?: movieDuration
                     }
-                    if (activeSource?.id == "bingeapi")
+                    if (activeSource?.id in listOf("bingeapi","videasy"))
                         captions?.measured(progress.ticks / 10000L, progress.paused, event.optString("event") == "ended")
                     nativeProgress?.invoke(progress)
                 }
@@ -585,7 +585,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         val generation = ++progressGeneration
         val identity = source.takeIf { it.id == "vidora" }?.let { VidoraCaptionCore.identity(it.url.toString()) }
         val profile = playbackProfile
-        if ((identity != null || source.id == "bingeapi" && !groupMode) && profile != null && libraryId.isNotBlank() && bridgeAvailable) {
+        if ((identity != null || source.id in listOf("bingeapi","videasy") && !groupMode) && profile != null && libraryId.isNotBlank() && bridgeAvailable) {
             captionButton?.visibility = View.VISIBLE
             captions = VidoraCaptions(this,root,profile,libraryId,identity) { on ->
                 captionButton?.text = if (on) "CC • On" else "CC"
@@ -598,6 +598,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         )
         // The bridge is exposed only to our trusted top document; the iframe receives no Jellyfin token.
         // Accept messages only from the exact active iframe and its advertised HTTPS origin.
+        val easy = source.id == "videasy" && !groupMode
         val binge = source.id == "bingeapi" && !groupMode
         val progressScript = if (bridgeAvailable) """
             <script>
@@ -610,7 +611,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                 window.NovaPlaybackProgress.postMessage(JSON.stringify({generation:$generation,event:{bingeFailure:true}}));
               }, ms);
             }
-            if ($binge) failAfter(${source.startupSeconds} * 1000);
+            if ($binge || $easy) failAfter(${source.startupSeconds} * 1000);
             window.addEventListener('message', function(e) {
               const frame = document.getElementById('megaplay-frame');
               if (!frame || e.source !== frame.contentWindow || e.origin !== $expectedOrigin) return;
@@ -620,6 +621,24 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                 try { data = JSON.parse(data); } catch (_) { return; }
               }
               if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+              if ($easy) {
+                if (failed) return;
+                const body = data.data || {}, info = body.player_info || {};
+                const parts = new URL(frame.src).pathname.split('/');
+                if (data.type !== 'PLAYER_EVENT' || info.mediaType !== parts[2] ||
+                    String(parts[3].startsWith('tt') ? info.imdb : info.tmdb) !== parts[3] ||
+                    (parts[2] === 'tv' && (String(info.season) !== parts[4] || String(info.episode) !== parts[5]))) return;
+                const kind = body.player_status, t = body.player_progress, len = body.player_duration;
+                if (['error','timeout','session_expired'].includes(kind)) { failAfter(1); return; }
+                if (!Number.isFinite(t) || !Number.isFinite(len) || len <= 0 || len > 86400 || t < 0 || t > len + 1 ||
+                    !['playing','paused','completed','seeked'].includes(kind)) return;
+                if (pending && Math.abs(t-pending)>5) return;
+                pending=0;
+                clearTimeout(watchdog);
+                if (kind==='playing') failAfter(${source.bufferingSeconds} * 1000);
+                data={event:kind==='paused'?'pause':kind==='completed'?'ended':kind==='seeked'?'seeked':'timeupdate',
+                      currentTime:t,duration:len};
+              }
               if ($binge) {
                 if (failed || data.source !== 'bingeapi_player') return;
                 const kind = data.event, n = data.info;

@@ -8,8 +8,9 @@ class ServerRankingTest {
     @Test fun coldStartAndFallbacks() {
         val sub = ServerRanking.order("sub") { 0f }
         val dub = ServerRanking.order("dub") { 0f }
-        assertEquals(AnimeRoute.BUZZ, sub.first())
-        assertEquals(AnimeRoute.KATANA, dub.first())
+        assertEquals(AnimeRoute.BUZZ, sub[1])
+        assertEquals(AnimeRoute.KATANA, dub[1])
+        assertEquals(AnimeRoute.VIDEASY, dub.first())
         assertFalse(AnimeRoute.ZURI in dub)
         assertEquals(listOf(AnimeRoute.MEGAPLAY, AnimeRoute.ANIXO), sub.takeLast(2))
         assertEquals(sub.distinct(), sub)
@@ -18,9 +19,9 @@ class ServerRankingTest {
         val scores = mutableMapOf<AnimeRoute, Float>()
         fun ranked() = ServerRanking.order("sub") { scores[it] ?: 0f }
         scores[AnimeRoute.BUZZ] = ServerRanking.update(0f, false, 20000)
-        assertNotEquals(AnimeRoute.BUZZ, ranked().first())
+        assertNotEquals(AnimeRoute.BUZZ, ranked()[1])
         scores[AnimeRoute.FLOW] = ServerRanking.update(0f, true, 2500)
-        assertEquals(AnimeRoute.FLOW, ranked().first())
+        assertEquals(AnimeRoute.FLOW, ranked()[1])
         assertTrue(ServerRanking.update(0f, true, 500) > ServerRanking.update(0f, true, 15000))
         assertEquals(0.5f, ServerRanking.aged(1f, 604800000L), 0.001f)
     }

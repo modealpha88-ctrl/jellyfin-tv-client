@@ -82,8 +82,8 @@ class MegaPlayAnimePlaybackApiTest {
     @Test fun fallbackKeepsExternalIdentityAndTrack() {
         val ticket = validate(fixture())
         val routes = AnimeRoute.automatic("dub")
-        assertEquals(listOf("KATANA", "FLOW", "KITTY", "YURI", "BUZZ", "MEGAPLAY", "ANIXO"), routes.map { it.name })
-        assertEquals(AnimeRoute.ZURI, AnimeRoute.automatic("sub")[4])
+        assertEquals(listOf("VIDEASY", "KATANA", "FLOW", "KITTY", "YURI", "BUZZ", "MEGAPLAY", "ANIXO"), routes.map { it.name })
+        assertEquals(AnimeRoute.ZURI, AnimeRoute.automatic("sub")[5])
         assertThrows(IllegalArgumentException::class.java) { ticket.forRoute(routes.first(), BigDecimal("75.9")) }
         assertEquals("https://megaplay.buzz/stream/ani/700001/7/dub",
             ticket.forRoute(AnimeRoute.MEGAPLAY, null).embedUrl)
@@ -105,10 +105,10 @@ class MegaPlayAnimePlaybackApiTest {
         }
     }
 
-    @Test fun startsWithAniFlowForBothTracksAndKeepsAnixoLast() {
+    @Test fun startsWithVideasyForBothTracksAndKeepsAnixoLast() {
         for (track in listOf("sub", "dub")) {
             val routes = AnimeRoute.automatic(track)
-            assertEquals(AnimeRoute.KATANA, routes.first())
+            assertEquals(AnimeRoute.VIDEASY, routes.first())
             assertEquals(listOf(AnimeRoute.MEGAPLAY, AnimeRoute.ANIXO), routes.takeLast(2))
             assertEquals(routes.size, routes.distinct().size)
         }

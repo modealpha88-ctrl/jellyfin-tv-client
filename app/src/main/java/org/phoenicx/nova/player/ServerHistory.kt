@@ -18,8 +18,8 @@ internal object ServerRanking {
 
     fun order(track: String, score: (AnimeRoute) -> Float): List<AnimeRoute> {
         val candidates = AnimeRoute.automatic(track)
-        val flow = candidates.filter { it != AnimeRoute.ANIXO && it != AnimeRoute.MEGAPLAY }
-        return flow.sortedByDescending {
+        val flow = candidates.filter { it != AnimeRoute.VIDEASY && it != AnimeRoute.ANIXO && it != AnimeRoute.MEGAPLAY }
+        return listOf(AnimeRoute.VIDEASY) + flow.sortedByDescending {
             score(it) + if (track == "sub" && it == AnimeRoute.BUZZ) 0.025f else 0f
         } + listOf(AnimeRoute.MEGAPLAY, AnimeRoute.ANIXO)
     }
@@ -39,7 +39,7 @@ internal class ServerHistory(
             read(key(series, it), now) * 0.65f + read(key(0, it), now) * 0.35f
         }
         return ranked.filter { it == AnimeRoute.ANIXO || prefs.getLong(key(series,it)+".retry",0) <= now }.sortedBy {
-            if (it == AnimeRoute.MEGAPLAY || it == AnimeRoute.ANIXO || prefs.getBoolean(key(0,it)+".localPlayed",false)) 0 else 1
+            if (it == AnimeRoute.VIDEASY) -1 else if (it == AnimeRoute.MEGAPLAY || it == AnimeRoute.ANIXO || prefs.getBoolean(key(0,it)+".localPlayed",false)) 0 else 1
         }
     }
 

@@ -18,6 +18,8 @@ internal object CatalogEmbeds {
         return buildList {
             add(MegaPlayEmbedSource("bingeapi", "BingeAPI",
                 "https://bingeapi.st/embed/$path".toHttpUrl().bingeOptions()))
+            add(MegaPlayEmbedSource("videasy", "Videasy",
+                "https://player.videasy.ws/embed/$path?autoplay=1&autonext=0".toHttpUrl(), "startAt"))
             add(MegaPlayEmbedSource("viduki", "Viduki", "https://www.viduki.net/1/$path".toHttpUrl()))
             if (numeric) add(MegaPlayEmbedSource("vidora", "Vidora", "https://vidora.ac/$path".toHttpUrl(), "startAt"))
             add(MegaPlayEmbedSource("vidspark", "VidSpark", "https://vidspark.to/$path".toHttpUrl(), "t"))

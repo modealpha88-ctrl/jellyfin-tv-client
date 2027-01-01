@@ -8,6 +8,7 @@ class CatalogEmbedsTest {
     @Test fun movieRequiresNoLibraryUuid() {
         assertEquals(listOf(
             "https://bingeapi.st/embed/movie/550?download=0&resume=0&servers=87",
+            "https://player.videasy.ws/embed/movie/550?autoplay=1&autonext=0",
             "https://www.viduki.net/1/movie/550", "https://vidora.ac/movie/550",
             "https://vidspark.to/movie/550", "https://vidsrc.to/embed/movie/550"
         ), CatalogEmbeds.sources("movie", "550", 1, 1).map { it.url.toString() })
@@ -15,7 +16,9 @@ class CatalogEmbedsTest {
 
     @Test fun episodePreservesSelection() {
         val sources = CatalogEmbeds.sources("tv", "1399", 2, 3)
-        assertEquals(5, sources.size)
+        assertEquals(6, sources.size)
+        assertEquals("videasy", sources[1].id)
+        assertEquals("90", sources[1].urlAt(900000000).queryParameter("startAt"))
         assertEquals(listOf("87"), sources.first().url.queryParameterValues("servers"))
         assertEquals("bingeapi", sources.first().id)
         assertEquals("0", sources.first().url.queryParameter("autonext"))
@@ -25,7 +28,7 @@ class CatalogEmbedsTest {
     }
 
     @Test fun imdbOmitsTmdbOnlyProvider() {
-        assertEquals(listOf("bingeapi", "viduki", "vidspark", "vidsrc"),
+        assertEquals(listOf("bingeapi", "videasy", "viduki", "vidspark", "vidsrc"),
             CatalogEmbeds.sources("movie", "tt0137523", 1, 1).map { it.id })
     }
 

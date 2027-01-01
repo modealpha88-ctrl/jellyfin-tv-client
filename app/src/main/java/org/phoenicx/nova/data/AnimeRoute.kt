@@ -4,7 +4,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.math.BigDecimal
 
 internal enum class AnimeRoute(val label: String) {
-    KATANA("AniFlow · Katana"), FLOW("AniFlow · Flow"), KITTY("AniFlow · Kitty"),
+    VIDEASY("Videasy"), KATANA("AniFlow · Katana"), FLOW("AniFlow · Flow"), KITTY("AniFlow · Kitty"),
     YURI("AniFlow · Yuri"), ZURI("AniFlow · Zuri"), BUZZ("AniFlow · Buzz"),
     MEGAPLAY("MegaPlay"), ANIXO("Anixo"), SORA("Anixo · Sora"), ZOZO("Anixo · Zozo");
 

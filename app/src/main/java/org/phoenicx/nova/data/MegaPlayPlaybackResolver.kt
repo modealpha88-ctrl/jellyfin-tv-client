@@ -102,6 +102,17 @@ internal class MegaPlayPlaybackResolver(
             if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
                 url.host == "appassets.androidplatform.net"
             ) return@mapNotNull null
+            if (id == "videasy") {
+                if (url.host != "player.videasy.ws" || url.port != 443 || url.fragment != null ||
+                    !Regex("/embed/(movie/(tt)?[0-9]+|tv/(tt)?[0-9]+/[1-9][0-9]*/[1-9][0-9]*)").matches(url.encodedPath))
+                    return@mapNotNull null
+                return@mapNotNull MegaPlayEmbedSource(id, "Videasy", url, "startAt",
+                    managed = settings.optBoolean("Managed") && url.encodedPath.startsWith("/embed/movie/"),
+                    failover = settings.optBoolean("Failover", true) && settings.optInt("Attempts", 4) > 0,
+                    midPlayback = settings.optBoolean("MidPlayback", true),
+                    startupSeconds = settings.optInt("StartupSeconds", 20).coerceIn(5,120),
+                    bufferingSeconds = settings.optInt("BufferingSeconds", 25).coerceIn(10,180))
+            }
             if (id == "bingeapi") {
                 if (!url.verifiedEmbed(id)) return@mapNotNull null
                 return@mapNotNull MegaPlayEmbedSource(id, "BingeAPI", url.bingeOptions(),

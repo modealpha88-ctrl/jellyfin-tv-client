@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.35
+
+- Try Videasy after BingeAPI for movies and TV. Keep Yildun first on BingeAPI.
+- Prefer Videasy in Anime Hub for mapped episodes and retain alternate sources.
+
 ## 1.0.34
 
 - Keep embedded videos with missing Jellyfin runtimes in Continue Watching after pause or exit.

@@ -918,6 +918,19 @@ class AnimePlaybackActivity : ImmersiveActivity() {
                       try { event = JSON.parse(event); } catch (_) { return; }
                     }
                     if (!event || typeof event !== 'object' || Array.isArray(event)) return;
+                    if ($origin === "https://player.videasy.ws") {
+                      const data = event;
+                const body = data.data || {}, info = body.player_info || {};
+                const parts = new URL(frame.src).pathname.split('/');
+                if (data.type !== 'PLAYER_EVENT' || info.mediaType !== parts[2] ||
+                    String(parts[3].startsWith('tt') ? info.imdb : info.tmdb) !== parts[3] ||
+                    (parts[2] === 'tv' && (String(info.season) !== parts[4] || String(info.episode) !== parts[5]))) return;
+                const kind = body.player_status, t = body.player_progress, len = body.player_duration;
+                if (['error','timeout','session_expired'].includes(kind)) { window.$BRIDGE.postMessage(JSON.stringify({generation:$generation,event:{type:'error'}})); return; }
+                if (!Number.isFinite(t) || !Number.isFinite(len) || len <= 0 || len > 86400 || t < 0 || t > len + 1 ||
+                    !['playing','paused','completed','seeked'].includes(kind)) return;
+                      event={type:kind==='completed'?'ended':kind==='paused'?'pause':'timeupdate',currentTime:t,duration:len};
+                    }
                     if (!("novaChrome" in event) && $origin !== "https://anixo.buzz" && !event.novaVideo && !event.novaSample) {
                       const body = event.data && typeof event.data === 'object' ? event.data : event;
                       const kind = String(event.event || event.type || '').replace(/^(aniflow|aniembed):/, '');
@@ -940,7 +953,8 @@ class AnimePlaybackActivity : ImmersiveActivity() {
                   </script>
                 </head><body>
                   <iframe id="anime-player" title="Anime player" src="$url"
-                    allow="autoplay; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="no-referrer"></iframe>
+                    ${if (launch.expectedOrigin == "https://player.videasy.ws") "sandbox='allow-scripts allow-same-origin allow-presentation'" else ""}
+                    allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen referrerpolicy="no-referrer"></iframe>
                 </body></html>
             """.trimIndent()
         }

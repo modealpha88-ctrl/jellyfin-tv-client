@@ -90,6 +90,15 @@ internal class MegaPlayAnimePlaybackApi(private val api: JellyfinApi) {
         val body = JSONObject().put("Kind", parts[1]).put("Id", parts[2].toInt())
             .put("Episode", base.episode.intValueExact()).put("Language", base.language)
             .put("Server", route.name.lowercase())
+        if (route == AnimeRoute.VIDEASY) {
+            val data = request("POST", "/Playback/AnimeVideasy", body, 200).asObject()
+            val path = data.optString("Path", data.optString("path"))
+            if (!Regex("movie/(tt)?[0-9]+|tv/(tt)?[0-9]+/[1-9][0-9]*/[1-9][0-9]*").matches(path)) throw invalidResponse()
+            val origin = "https://player.videasy.ws"
+            val url = "$origin/embed/$path?autoplay=1&autonext=0&startAt=" + (resume?.toLong() ?: 0) +
+                (if (base.language == "sub") "&ds_lang=en" else "")
+            return AnimePlaybackLaunch(base.series, base.episode, base.language, url, origin, base.expiresAt, base.autoNext)
+        }
         val data = request("POST", "/AnimePlayback/AniFlow", body, 200).asObject()
         val ticket = data.optString("Ticket", data.optString("ticket"))
         if (!ticket.matches(Regex("[A-F0-9]{48}"))) throw invalidResponse()
