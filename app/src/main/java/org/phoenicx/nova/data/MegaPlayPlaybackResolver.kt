@@ -21,6 +21,10 @@ internal data class MegaPlayEmbedSource(
     val name: String,
     val url: HttpUrl,
     val resumeParameter: String? = null,
+    val failover: Boolean = true,
+    val midPlayback: Boolean = true,
+    val startupSeconds: Int = 20,
+    val bufferingSeconds: Int = 25,
 ) {
     fun urlAt(startTicks: Long): HttpUrl {
         val parameter = resumeParameter ?: return url
@@ -74,13 +78,23 @@ internal class MegaPlayPlaybackResolver(
             if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
                 url.host == "appassets.androidplatform.net"
             ) return@mapNotNull null
+            if (id == "bingeapi") {
+                if (url.host != "bingeapi.st" || url.port != 443 ||
+                    !Regex("/embed/movie/(tt[0-9]{1,12}|[1-9][0-9]{0,11})").matches(url.encodedPath)) return@mapNotNull null
+                return@mapNotNull MegaPlayEmbedSource(id, "BingeAPI", url.newBuilder()
+                    .setQueryParameter("download", "0").setQueryParameter("resume", "0").build(),
+                    failover = settings.optBoolean("Failover", true) && settings.optInt("Attempts", 4) > 0,
+                    midPlayback = settings.optBoolean("MidPlayback", true),
+                    startupSeconds = settings.optInt("StartupSeconds", 20).coerceIn(5,120),
+                    bufferingSeconds = settings.optInt("BufferingSeconds", 25).coerceIn(10,180))
+            }
             val resumeParameter = when (id) {
                 "vidora", "vidsrc-sh" -> "startAt"
                 "vidspark" -> "t"
                 else -> (provider.opt("ResumeParameter") as? String)?.takeIf(resumeParameterPattern::matches)
             }
             MegaPlayEmbedSource(id, provider.optString("Name").ifBlank { id }.take(60), url, resumeParameter)
-        }.distinctBy { it.id }.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
+        }.distinctBy { it.id }.sortedBy { rank[it.id] ?: if (it.id == "bingeapi" && rank.isEmpty()) -1 else Int.MAX_VALUE }
     }
 
     private suspend fun settings(itemId: String): JSONObject {

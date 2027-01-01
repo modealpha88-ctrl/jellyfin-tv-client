@@ -27,7 +27,7 @@ internal class VidoraCaptions(
     private val root:FrameLayout,
     private val profile:String,
     private val itemId:String,
-    private val identity:VidoraIdentity,
+    private val identity:VidoraIdentity?,
     private val onState:(Boolean)->Unit,
 ) {
     private val prefs=activity.getSharedPreferences("silvrflix_cc",0)
@@ -68,7 +68,7 @@ internal class VidoraCaptions(
     }
     fun event(event:JSONObject) {
         if(disposed)return
-        val e=VidoraCaptionCore.event(identity,event) ?: return
+        val e=VidoraCaptionCore.event(identity ?: return,event) ?: return
         if(e.kind=="error" || e.kind=="ended"){clearClock();return}
         val playing=when(e.kind) {"pause" -> false; "seeked" -> sample?.playing ?: false; else -> true}
         sample=CaptionSample(e.time,SystemClock.elapsedRealtime(),playing)

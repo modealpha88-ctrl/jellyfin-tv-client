@@ -16,6 +16,8 @@ internal object CatalogEmbeds {
             else -> return emptyList()
         }
         return buildList {
+            if (kind == "movie") add(MegaPlayEmbedSource("bingeapi", "BingeAPI",
+                "https://bingeapi.st/embed/$path?download=0&resume=0".toHttpUrl()))
             add(MegaPlayEmbedSource("viduki", "Viduki", "https://www.viduki.net/1/$path".toHttpUrl()))
             if (numeric) add(MegaPlayEmbedSource("vidora", "Vidora", "https://vidora.ac/$path".toHttpUrl(), "startAt"))
             add(MegaPlayEmbedSource("vidspark", "VidSpark", "https://vidspark.to/$path".toHttpUrl(), "t"))

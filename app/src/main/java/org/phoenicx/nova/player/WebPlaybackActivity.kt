@@ -80,6 +80,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
     private var groupToolbarHost: HorizontalScrollView? = null
     private var groupTouchActive = false
     private var embedLoaded = false
+    private var availableSources = emptyList<MegaPlayEmbedSource>()
     private var activeSource: MegaPlayEmbedSource? = null
     private var startTicks = 0L
     private var latestTicks = 0L
@@ -195,6 +196,13 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                         acceptGroupSample(event)
                         return@addWebMessageListener
                     }
+                    if (event.optBoolean("bingeFailure") && activeSource?.id == "bingeapi") {
+                        val failed = activeSource ?: return@addWebMessageListener
+                        val next = availableSources.firstOrNull { it.id != failed.id }
+                        if (next != null && failed.failover && (!resumeConfirmed || failed.midPlayback)) loadEmbed(next)
+                        else message("BingeAPI could not play this movie. Choose another source.")
+                        return@addWebMessageListener
+                    }
                     if (event.has("novaVideo")) {
                         if (fullscreenView == null) video?.receive(event)
                         return@addWebMessageListener
@@ -212,6 +220,8 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                     // Prefer the video clock over stale provider messages when both are present.
                     if (event.optBoolean("novaSample")) lastVideoSample = now
                     else if (lastVideoSample >= 0 && now - lastVideoSample < 2500L) return@addWebMessageListener
+                    if (activeSource?.id == "bingeapi")
+                        captions?.measured(progress.ticks / 10000L, progress.paused, event.optString("event") == "ended")
                     nativeProgress?.invoke(progress)
                 }
                 nativeProgress = report@{ progress ->
@@ -280,7 +290,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                 text = "Audio Sync"
                 setOnClickListener {
                     val source = activeSource
-                    val canResume = source?.resumeParameter != null && bridgeAvailable
+                    val canResume = (source?.resumeParameter != null || source?.id == "bingeapi") && bridgeAvailable
                     AlertDialog.Builder(this@WebPlaybackActivity)
                         .setTitle("Audio Sync")
                         .setMessage("This web player controls both tracks. Reload or switch sources to restart its clock. " +
@@ -436,11 +446,12 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         })
         if (embedMode) {
             if (catalog.isNotEmpty()) {
+                availableSources = catalog
                 openEpisode.text = "Change server"
                 fun chooseServer() {
                     AlertDialog.Builder(this@WebPlaybackActivity)
                         .setTitle("Choose server")
-                        .setItems(catalog.map { it.name }.toTypedArray()) { _, index -> loadEmbed(catalog[index]) }
+                        .setItems(availableSources.map { it.name }.toTypedArray()) { _, index -> loadEmbed(availableSources[index]) }
                         .setOnCancelListener { if (!embedLoaded) finish() }
                         .show()
                 }
@@ -457,9 +468,18 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                     if (match != null) {
                         libraryId = match.id
                         latestTicks = if (match.played) 0L else match.playbackPositionTicks.coerceAtLeast(0)
+                        val resolved = try {
+                            withTimeoutOrNull(4000L) { app.api.megaPlayEmbedSources(match.id) }
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: MegaPlayPlaybackException) { null }
+                        if (closing || isFinishing || app.prefs.activeKey != profile) return@launch
+                        if (resolved != null) {
+                            availableSources = (resolved + catalog.filter { it.id == "viduki" }).distinctBy { it.id }
+                        }
                     } else message("No unique library match. This session won’t sync.")
                     openEpisode.isEnabled = true
-                    chooseServer()
+                    if (availableSources.firstOrNull()?.id == "bingeapi" && !groupMode && TvEngine.current() != TvEngine.EMBED)
+                        loadEmbed(availableSources.first()) else chooseServer()
                 }
                 return
             }
@@ -495,6 +515,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                     }.getOrDefault(0L)
                 }
                 if (closing || profile != NovaApp.instance.prefs.activeKey) return@launch
+                availableSources = sources
                 if (sources.isEmpty()) {
                     if (groupMode) message("No eligible MegaPlay source. Leave the group or try a different title.")
                     else if (!autoPlay || !openNativePlayer()) message("MegaPlay has no supported Android embed for this item.")
@@ -560,7 +581,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         val generation = ++progressGeneration
         val identity = source.takeIf { it.id == "vidora" }?.let { VidoraCaptionCore.identity(it.url.toString()) }
         val profile = playbackProfile
-        if (identity != null && profile != null && libraryId.isNotBlank() && bridgeAvailable) {
+        if ((identity != null || source.id == "bingeapi" && !groupMode) && profile != null && libraryId.isNotBlank() && bridgeAvailable) {
             captionButton?.visibility = View.VISIBLE
             captions = VidoraCaptions(this,root,profile,libraryId,identity) { on ->
                 captionButton?.text = if (on) "CC • On" else "CC"
@@ -573,8 +594,19 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         )
         // The bridge is exposed only to our trusted top document; the iframe receives no Jellyfin token.
         // Accept messages only from the exact active iframe and its advertised HTTPS origin.
+        val binge = source.id == "bingeapi" && !groupMode
         val progressScript = if (bridgeAvailable) """
             <script>
+            let last = 0, duration = 0, pending = Math.floor($requestedTicks / 10000000);
+            let seekSent = false, watchdog, failed = false;
+            function failAfter(ms) {
+              clearTimeout(watchdog);
+              watchdog = setTimeout(function() {
+                failed = true;
+                window.NovaPlaybackProgress.postMessage(JSON.stringify({generation:$generation,event:{bingeFailure:true}}));
+              }, ms);
+            }
+            if ($binge) failAfter(${source.startupSeconds} * 1000);
             window.addEventListener('message', function(e) {
               const frame = document.getElementById('megaplay-frame');
               if (!frame || e.source !== frame.contentWindow || e.origin !== $expectedOrigin) return;
@@ -584,6 +616,26 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                 try { data = JSON.parse(data); } catch (_) { return; }
               }
               if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+              if ($binge) {
+                if (failed || data.source !== 'bingeapi_player') return;
+                const kind = data.event, n = data.info;
+                if (kind === 'error') { failAfter(2500); return; }
+                if (kind === 'buffering' && n === true) { failAfter(${source.bufferingSeconds} * 1000); return; }
+                if (kind === 'serverchange') { seekSent = false; failAfter(${source.startupSeconds} * 1000); return; }
+                if (kind === 'duration' && Number.isFinite(n) && n > 0 && n <= 86400) duration = n;
+                if (pending && !seekSent && ['duration','play','time'].includes(kind)) {
+                  frame.contentWindow.postMessage({source:'bingeapi_player_command',command:'seek',value:pending}, $expectedOrigin);
+                  seekSent = true;
+                }
+                if (kind === 'time' || kind === 'seek') {
+                  if (!Number.isFinite(n) || n <= 0 || n > (duration || 86400) || (pending && Math.abs(n-pending)>5)) return;
+                  pending = 0;
+                  last = n;
+                } else if (!last || !['play','pause','ended'].includes(kind)) return;
+                clearTimeout(watchdog);
+                data = {event:kind==='time'?'timeupdate':kind==='seek'?'seeked':kind,
+                    currentTime:kind==='ended' && duration ? duration : last,duration:duration};
+              }
               try {
                 const payload = JSON.stringify({generation:$generation,event:data});
                 if (payload.length <= 16384) window.NovaPlaybackProgress.postMessage(payload);
@@ -600,7 +652,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
               $progressScript
             </head>
             <body><iframe id="megaplay-frame" title="MegaPlay" src="$url" sandbox="allow-scripts allow-same-origin allow-presentation"
-              referrerpolicy="no-referrer" allow="fullscreen; autoplay; picture-in-picture" allowfullscreen></iframe></body>
+              referrerpolicy="no-referrer" allow="fullscreen; autoplay; picture-in-picture; encrypted-media" allowfullscreen></iframe></body>
             </html>
         """.trimIndent()
         if (groupMode) {
@@ -641,7 +693,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         } else if (!bridgeAvailable) {
             message("This WebView cannot track MegaPlay progress. Use the Jellyfin player to save your position.")
         } else if (requestedTicks > 0) {
-            if (source.resumeParameter == null) {
+            if (source.resumeParameter == null && !binge) {
                 message("This source has no known resume support. Your saved position is protected.")
             } else {
                 lifecycleScope.launch {

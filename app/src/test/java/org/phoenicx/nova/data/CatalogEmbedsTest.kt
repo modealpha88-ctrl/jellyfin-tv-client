@@ -7,6 +7,7 @@ import org.junit.Test
 class CatalogEmbedsTest {
     @Test fun movieRequiresNoLibraryUuid() {
         assertEquals(listOf(
+            "https://bingeapi.st/embed/movie/550?download=0&resume=0",
             "https://www.viduki.net/1/movie/550", "https://vidora.ac/movie/550",
             "https://vidspark.to/movie/550", "https://vidsrc.to/embed/movie/550"
         ), CatalogEmbeds.sources("movie", "550", 1, 1).map { it.url.toString() })
@@ -19,7 +20,7 @@ class CatalogEmbedsTest {
     }
 
     @Test fun imdbOmitsTmdbOnlyProvider() {
-        assertEquals(listOf("viduki", "vidspark", "vidsrc"),
+        assertEquals(listOf("bingeapi", "viduki", "vidspark", "vidsrc"),
             CatalogEmbeds.sources("movie", "tt0137523", 1, 1).map { it.id })
     }
 

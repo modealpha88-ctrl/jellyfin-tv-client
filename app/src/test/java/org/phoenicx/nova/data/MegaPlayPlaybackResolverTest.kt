@@ -22,6 +22,23 @@ class MegaPlayPlaybackResolverTest {
         assertTrue(runCatching { resolver.resolve(displayed) }.exceptionOrNull() is EmbedRequired)
     }
 
+    @Test fun bingeMoviesUseTrustedOriginOnlyOnce() = runBlocking {
+        val resolver = MegaPlayPlaybackResolver { _, _ ->
+            """{"Failover":false,"Providers":[
+              {"Id":"vidora","Available":true,"Url":"https://vidora.ac/movie/1"},
+              {"Id":"bingeapi","Available":true,"Url":"https://bingeapi.st.example.org/embed/movie/1"},
+              {"Id":"bingeapi","Available":true,"Url":"https://bingeapi.st/embed/tv/1/1/1"},
+              {"Id":"bingeapi","Available":true,"Url":"https://bingeapi.st/embed/movie/tt0137523?download=1"},
+              {"Id":"bingeapi","Available":true,"Url":"https://bingeapi.st/embed/movie/550"}
+            ]}"""
+        }
+        val choices = resolver.embeddedSources(displayed)
+        assertEquals(listOf("bingeapi","vidora"), choices.map { it.id })
+        assertEquals("https://bingeapi.st/embed/movie/tt0137523?download=0&resume=0",
+            choices.first().urlAt(320000000).toString())
+        assertTrue(!choices.first().failover)
+    }
+
     private val displayed = "11111111111111111111111111111111"
     private val linked = "22222222222222222222222222222222"
 
