@@ -35,7 +35,7 @@ jobs:
         run: |
           ! git grep -q -I -E "(storePassword\\s*=\\s*[\\\"']|keyPassword\\s*=\\s*[\\\"']|api[_-]?key=[A-Za-z0-9_-]{16,}|AccessToken[:=][A-Za-z0-9._-]{16,})" -- . ':!README.md' ':!docs'
       - name: Test embedded SyncPlay transport
-        run: node --test tests/sync_embed.test.cjs
+        run: node --test tests/*.test.cjs
       - name: Run checks
         run: gradle --no-daemon check lintDebug
       - name: Build debug APK

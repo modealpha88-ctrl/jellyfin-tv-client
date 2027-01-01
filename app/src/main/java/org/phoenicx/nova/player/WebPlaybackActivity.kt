@@ -277,7 +277,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                     }
                 }.also { addView(it) }
                 addView(Button(this@WebPlaybackActivity).apply {
-                    text = "−10s"
+                    text = "âˆ’10s"
                     setOnClickListener { if (groupSample != null) SyncPlay.requestSeek((syncPositionMs - 10_000L).coerceAtLeast(0)) }
                 })
                 addView(Button(this@WebPlaybackActivity).apply {
@@ -481,7 +481,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                         if (resolved != null) {
                             availableSources = (resolved + catalog.filter { it.id == "viduki" }).distinctBy { it.id }
                         }
-                    } else message("No unique library match. This session won’t sync.")
+                    } else message("No unique library match. This session wonâ€™t sync.")
                     openEpisode.isEnabled = true
                     if (availableSources.firstOrNull()?.id == "bingeapi" && !groupMode && TvEngine.current() != TvEngine.EMBED)
                         loadEmbed(availableSources.first()) else chooseServer()
@@ -510,7 +510,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         initial: Deferred<List<MegaPlayEmbedSource>>? = null) {
         val profile = NovaApp.instance.prefs.activeKey
         openEpisode.isEnabled = false
-        openEpisode.text = "Loading MegaPlay sources…"
+        openEpisode.text = "Loading MegaPlay sourcesâ€¦"
         lifecycleScope.launch {
             try {
                 val sources = initial?.await() ?: NovaApp.instance.api.megaPlayEmbedSources(itemId)
@@ -601,7 +601,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         if ((identity != null || source.id in listOf("bingeapi","videasy") && !groupMode) && profile != null && libraryId.isNotBlank() && bridgeAvailable) {
             captionButton?.visibility = View.VISIBLE
             captions = VidoraCaptions(this,root,profile,libraryId,identity) { on ->
-                captionButton?.text = if (on) "CC • On" else "CC"
+                captionButton?.text = if (on) "CC â€¢ On" else "CC"
             }
             groupToolbarHost?.bringToFront()
         }
@@ -616,10 +616,19 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
         val progressScript = if (bridgeAvailable) """
             <script>
             let last = 0, duration = 0, pending = Math.floor($requestedTicks / 10000000);
-            let seekSent = false, watchdog, failed = false;
-            function failAfter(ms) {
+            let seekSent = false, watchdog, failed = false, bingeWaiting=false;
+            const bingeOrder='85,87,86,96,93,81,88,82,94,92,91,95,84,80'.split(','), bingeNames={"markab":"85","yildun":"87","vega":"86","canopus":"96","mira":"93","aldebaran":"81","nashira":"88","fomalhaut":"82","tarazed":"94","botein":"92","ogma":"91","regulus":"95","wezen":"84","sirius":"80"}, bingeTried=new Set(['85']);
+            let bingeCurrent='85';
+            function failAfter(ms, reset=false) {
+              if ($binge && bingeWaiting && !reset) return;
+              if ($binge) bingeWaiting=true;
               clearTimeout(watchdog);
               watchdog = setTimeout(function() {
+                if ($binge) {
+                  const next=bingeOrder.find(id=>!bingeTried.has(id));
+                  const frame=document.getElementById('megaplay-frame');
+                  if(next&&frame){bingeTried.add(next);bingeCurrent=next;pending=last>0?Math.floor(last):pending;seekSent=false;const u=new URL(frame.src);u.searchParams.set('servers',[next,...bingeOrder.filter(id=>id!==next&&!bingeTried.has(id))].join(','));frame.src=u.href;failAfter(${source.startupSeconds} * 1000,true);return;}
+                }
                 failed = true;
                 window.NovaPlaybackProgress.postMessage(JSON.stringify({generation:$generation,event:{bingeFailure:true}}));
               }, ms);
@@ -657,18 +666,18 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                 const kind = data.event, n = data.info;
                 if (kind === 'error') { failAfter(2500); return; }
                 if (kind === 'buffering' && n === true) { failAfter(${source.bufferingSeconds} * 1000); return; }
-                if (kind === 'serverchange') { seekSent = false; failAfter(${source.startupSeconds} * 1000); return; }
+                if (kind === 'serverchange') { const id=bingeNames[String(n||'').trim().toLowerCase()];if(id&&id===bingeCurrent&&bingeWaiting)return;if(id){bingeCurrent=id;bingeTried.add(id);}if(last>0)pending=Math.floor(last);seekSent=false;failAfter(${source.startupSeconds} * 1000,true);return; }
                 if (kind === 'duration' && Number.isFinite(n) && n > 0 && n <= 86400) duration = n;
                 if (pending && !seekSent && ['duration','play','time'].includes(kind)) {
                   frame.contentWindow.postMessage({source:'bingeapi_player_command',command:'seek',value:pending}, $expectedOrigin);
                   seekSent = true;
                 }
                 if (kind === 'time' || kind === 'seek') {
-                  if (!Number.isFinite(n) || n <= 0 || n > (duration || 86400) || (pending && Math.abs(n-pending)>5)) return;
+                  if (!Number.isFinite(n) || n <= 0 || n > (duration || 86400) || (pending && Math.abs(n-pending)>5) || (kind==='time'&&bingeWaiting&&!pending&&last>0&&n<=last)) return;
                   pending = 0;
                   last = n;
                 } else if (!last || !['play','pause','ended'].includes(kind)) return;
-                clearTimeout(watchdog);
+                clearTimeout(watchdog);bingeWaiting=false;
                 data = {event:kind==='time'?'timeupdate':kind==='seek'?'seeked':kind,
                     currentTime:kind==='ended' && duration ? duration : last,duration:duration};
               }

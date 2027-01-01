@@ -19,7 +19,7 @@ internal class MegaPlayPlaybackException(message: String) : IOException(message)
 internal fun HttpUrl.bingeOptions(): HttpUrl = newBuilder().apply {
     setQueryParameter("download", "0")
     setQueryParameter("resume", "0")
-    setQueryParameter("servers", "85") // Prefer Markab, keeping other servers available.
+    setQueryParameter("servers", "85,87,86,96,93,81,88,82,94,92,91,95,84,80") // Prefer Markab, keeping other servers available.
     if (this@bingeOptions.encodedPath.startsWith("/embed/tv/")) {
         for (key in listOf("episodes", "next", "autonext")) setQueryParameter(key, "0")
     }
