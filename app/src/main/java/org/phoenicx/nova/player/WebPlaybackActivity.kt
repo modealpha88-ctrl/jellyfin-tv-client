@@ -56,7 +56,7 @@ import java.security.MessageDigest
 
 private const val CONTROLS_IDLE_MS = 3500L
 
-/** Hosts either a sandboxed MegaPlay embed or the server's Jellyfin Web client. */
+/** Hosts either a MegaPlay embed or the server's Jellyfin Web client. */
 class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
     private val openedAt = SystemClock.elapsedRealtime()
     private var embedStarted = 0L
@@ -201,7 +201,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                         val failed = activeSource ?: return@addWebMessageListener
                         val next = availableSources.firstOrNull { it.id != failed.id }
                         if (next != null && failed.failover && (!resumeConfirmed || failed.midPlayback)) loadEmbed(next)
-                        else message("BingeAPI could not play this movie. Choose another source.")
+                        else message("BingeAPI could not play this title. Choose another source.")
                         return@addWebMessageListener
                     }
                     if (event.has("novaVideo")) {
@@ -647,6 +647,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
             });
             </script>
         """.trimIndent() else ""
+        val sandbox = if (source.needsSandbox) "sandbox=\"allow-scripts allow-same-origin allow-presentation\"" else ""
         val page = """
             <!doctype html>
             <html>
@@ -655,7 +656,7 @@ class WebPlaybackActivity : ImmersiveActivity(), SyncTarget {
                 <style>html,body{margin:0;background:#000;height:100%}iframe{border:0;width:100%;height:100%;display:block}</style>
               $progressScript
             </head>
-            <body><iframe id="megaplay-frame" title="MegaPlay" src="$url" sandbox="allow-scripts allow-same-origin allow-presentation"
+            <body><iframe id="megaplay-frame" title="MegaPlay" src="$url" $sandbox
               referrerpolicy="no-referrer" allow="fullscreen; autoplay; picture-in-picture; encrypted-media" allowfullscreen></iframe></body>
             </html>
         """.trimIndent()

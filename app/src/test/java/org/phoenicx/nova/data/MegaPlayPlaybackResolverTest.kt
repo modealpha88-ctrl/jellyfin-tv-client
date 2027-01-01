@@ -27,7 +27,7 @@ class MegaPlayPlaybackResolverTest {
             """{"Failover":false,"Providers":[
               {"Id":"vidora","Available":true,"Url":"https://vidora.ac/movie/1"},
               {"Id":"bingeapi","Available":true,"Url":"https://bingeapi.st.example.org/embed/movie/1"},
-              {"Id":"bingeapi","Available":true,"Url":"https://bingeapi.st/embed/tv/1/1/1"},
+              {"Id":"bingeapi","Available":true,"Url":"https://bingeapi.st/embed/tv/1/0/1"},
               {"Id":"bingeapi","Available":true,"Url":"https://bingeapi.st/embed/movie/tt0137523?download=1"},
               {"Id":"bingeapi","Available":true,"Url":"https://bingeapi.st/embed/movie/550"}
             ]}"""
@@ -37,6 +37,19 @@ class MegaPlayPlaybackResolverTest {
         assertEquals("https://bingeapi.st/embed/movie/tt0137523?download=0&resume=0",
             choices.first().urlAt(320000000).toString())
         assertTrue(!choices.first().failover)
+    }
+
+    @Test fun verifiedEpisodeEmbedOnly() = runBlocking {
+        val resolver = MegaPlayPlaybackResolver { _, _ ->
+            """{"Providers":[
+              {"Id":"bingeapi","Available":true,"Url":"https://bingeapi.st/embed/tv/224377/1/2"},
+              {"Id":"vidora","Available":true,"Url":"https://vidora.ac.example.org/tv/224377/1/2"}
+            ]}"""
+        }
+        val options = resolver.embeddedSources(displayed)
+        assertTrue(!options.first().needsSandbox)
+        assertTrue(options.last().needsSandbox)
+        assertEquals("0", options.first().url.queryParameter("episodes"))
     }
 
     private val displayed = "11111111111111111111111111111111"

@@ -16,6 +16,26 @@ internal fun requiresWebResolution(source: JSONObject): Boolean {
 }
 
 internal class MegaPlayPlaybackException(message: String) : IOException(message)
+internal fun HttpUrl.bingeOptions(): HttpUrl = newBuilder().apply {
+    setQueryParameter("download", "0")
+    setQueryParameter("resume", "0")
+    if (this@bingeOptions.encodedPath.startsWith("/embed/tv/")) {
+        for (key in listOf("episodes", "next", "autonext")) setQueryParameter(key, "0")
+    }
+}.build()
+
+private fun HttpUrl.verifiedEmbed(id: String): Boolean {
+    if (!isHttps || port != 443 || username.isNotEmpty() || password.isNotEmpty() || fragment != null) return false
+    val media = "(tt[0-9]{1,12}|[1-9][0-9]{0,11})"
+    return when (id) {
+        "bingeapi" -> host == "bingeapi.st" &&
+            Regex("/embed/(movie/$media|tv/$media/[1-9][0-9]*/[1-9][0-9]*)").matches(encodedPath)
+        "vidora" -> host == "vidora.ac" &&
+            Regex("/(movie/[1-9][0-9]{0,11}|tv/[1-9][0-9]{0,11}/[0-9]+/[1-9][0-9]*)").matches(encodedPath)
+        else -> false
+    }
+}
+
 internal data class MegaPlayEmbedSource(
     val id: String,
     val name: String,
@@ -27,6 +47,8 @@ internal data class MegaPlayEmbedSource(
     val startupSeconds: Int = 20,
     val bufferingSeconds: Int = 25,
 ) {
+    val needsSandbox: Boolean get() = !url.verifiedEmbed(id)
+
     fun urlAt(startTicks: Long): HttpUrl {
         val parameter = resumeParameter ?: return url
         val seconds = startTicks.coerceAtLeast(0) / 10_000_000
@@ -80,11 +102,9 @@ internal class MegaPlayPlaybackResolver(
                 url.host == "appassets.androidplatform.net"
             ) return@mapNotNull null
             if (id == "bingeapi") {
-                if (url.host != "bingeapi.st" || url.port != 443 ||
-                    !Regex("/embed/movie/(tt[0-9]{1,12}|[1-9][0-9]{0,11})").matches(url.encodedPath)) return@mapNotNull null
-                return@mapNotNull MegaPlayEmbedSource(id, "BingeAPI", url.newBuilder()
-                    .setQueryParameter("download", "0").setQueryParameter("resume", "0").build(),
-                    managed = settings.optBoolean("Managed"),
+                if (!url.verifiedEmbed(id)) return@mapNotNull null
+                return@mapNotNull MegaPlayEmbedSource(id, "BingeAPI", url.bingeOptions(),
+                    managed = settings.optBoolean("Managed") && url.encodedPath.startsWith("/embed/movie/"),
                     failover = settings.optBoolean("Failover", true) && settings.optInt("Attempts", 4) > 0,
                     midPlayback = settings.optBoolean("MidPlayback", true),
                     startupSeconds = settings.optInt("StartupSeconds", 20).coerceIn(5,120),

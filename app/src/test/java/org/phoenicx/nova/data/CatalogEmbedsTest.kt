@@ -15,7 +15,11 @@ class CatalogEmbedsTest {
 
     @Test fun episodePreservesSelection() {
         val sources = CatalogEmbeds.sources("tv", "1399", 2, 3)
-        assertEquals(4, sources.size)
+        assertEquals(5, sources.size)
+        assertEquals("bingeapi", sources.first().id)
+        assertEquals("0", sources.first().url.queryParameter("autonext"))
+        assertEquals(listOf("bingeapi", "vidora"), sources.filterNot { it.needsSandbox }.map { it.id })
+        assertEquals("/embed/tv/tt0903747/1/2", CatalogEmbeds.sources("tv", "tt0903747", 1, 2).first().url.encodedPath)
         assertTrue(sources.all { it.url.encodedPath.endsWith("/tv/1399/2/3") })
     }
 
